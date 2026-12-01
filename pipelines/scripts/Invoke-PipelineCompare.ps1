@@ -107,7 +107,7 @@ if ($PreProdRun -match '\A\d{1,12}\z' -and $DevRun -match '\A\d{1,12}\z')
         & $ReportTool `
             -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
             -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -SourceRun $PreProdRun -TargetRun $DevRun `
-            -Tenant $TargetTenant.ToLowerInvariant() -SourceLabel $SourceTenant -TargetLabel $TargetTenant
+            -Tenant $TargetTenant.ToLowerInvariant() -SourceTenant $SourceTenant.ToLowerInvariant() -SourceLabel $SourceTenant -TargetLabel $TargetTenant
     }
     catch
     {

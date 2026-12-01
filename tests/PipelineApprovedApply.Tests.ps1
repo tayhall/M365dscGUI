@@ -10,8 +10,9 @@ BeforeAll {
         foreach ($d in 'fakes', 'cfg', 'approvals', 'scenario', 'out') { New-Item -ItemType Directory -Path (Join-Path $root $d) -Force | Out-Null }
         $fakes = Join-Path $root 'fakes'
         Set-Content (Join-Path $fakes 'Build.ps1') -Value @'
-param ($ListPath, $SourceExportPath, $TargetExportPath, $TargetTenantDomain, $OutputPath, $MaxAgeDays, $ApplicationId, $CertificateThumbprint, $OrganizationName)
+param ($ListPath, $SourceExportPath, $TargetExportPath, $TargetTenantDomain, $OutputPath, $MaxAgeDays, $ApplicationId, $CertificateThumbprint, $OrganizationName, $ExpectedTenant, $ExpectedSourceTenant)
 Add-Content $env:PE_FAKE_LOG "build thumb=$CertificateThumbprint app=$ApplicationId"
+Add-Content $env:PE_FAKE_LOG "build tenants expected=$ExpectedTenant source=$ExpectedSourceTenant domain=$TargetTenantDomain org=$OrganizationName"
 if ($env:PE_FAKE_BUILD_FAIL) { throw 'the export is not complete (fake)' }
 Add-Content $env:PE_FAKE_LOG "paths src=$SourceExportPath tgt=$TargetExportPath"
 New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
@@ -26,13 +27,16 @@ Get-Content (Join-Path $dir "lcm-$Mode.json") -Raw
         Set-Content (Join-Path $fakes 'Connect.ps1') -Value @'
 param ($Environment, $Role, $ExpectedThumbprint, [switch]$ThumbprintOnly, $ConfigPath)
 if ($ThumbprintOnly) { '0123456789ABCDEF0123456789ABCDEF01234567'; return }
-Add-Content $env:PE_FAKE_LOG "connect expected=$ExpectedThumbprint"
+Add-Content $env:PE_FAKE_LOG "connect $Environment expected=$ExpectedThumbprint"
 '@
         Set-Content (Join-Path $fakes 'Disconnect.ps1') -Value @'
 param ($Slug, $Role)
 Add-Content $env:PE_FAKE_LOG "disconnect $Slug $Role"
 '@
         Set-Content (Join-Path $root 'cfg\Dev.psd1') -Value "@{ TenantDomain = 'contoso-dev.onmicrosoft.com'; OrganizationName = 'contoso-dev.onmicrosoft.com'; WriterAppId = '$([guid]::NewGuid())' }"
+        # PreProd has no OrganizationName (it defaults to the tenant domain); Prod has no Writer app at all.
+        Set-Content (Join-Path $root 'cfg\PreProd.psd1') -Value "@{ TenantDomain = 'contoso-pre.onmicrosoft.com'; WriterAppId = '$([guid]::NewGuid())' }"
+        Set-Content (Join-Path $root 'cfg\Prod.psd1') -Value "@{ TenantDomain = 'contoso-prod.onmicrosoft.com' }"
         Set-Content (Join-Path $root 'approvals\a.json') -Value '{}'
         $env:PE_FAKE_LOG = Join-Path $root 'log.txt'
         $env:PE_FAKE_BUILD_DIR = Join-Path $root 'scenario'
@@ -71,7 +75,7 @@ Add-Content $env:PE_FAKE_LOG "disconnect $Slug $Role"
 
     function Invoke-ApprovedApply
     {
-        param ($World, [string]$Mode = 'Test', [string]$IncludeRemovals = 'False', [string]$List, [string]$PreProd, [string]$Dev)
+        param ($World, [string]$Mode = 'Test', [string]$IncludeRemovals = 'False', [string]$List, [string]$PreProd, [string]$Dev, [string]$Target = 'Dev', [string]$Source = 'PreProd')
         if (-not $List) { $List = Join-Path $World.Root 'approvals\a.json' }
         foreach ($name in 'pre', 'dev')
         {
@@ -81,7 +85,7 @@ Add-Content $env:PE_FAKE_LOG "disconnect $Slug $Role"
         if (-not $PreProd) { $PreProd = Join-Path $World.Root 'exp\pre' }
         if (-not $Dev) { $Dev = Join-Path $World.Root 'exp\dev' }
         $fakes = Join-Path $World.Root 'fakes'
-        $messages = & $script:Script -ListPath $List -PreProdExportPath $PreProd -DevExportPath $Dev -OutputPath $World.Out -Mode $Mode -IncludeRemovals $IncludeRemovals `
+        $messages = & $script:Script -ListPath $List -TargetTenant $Target -SourceTenant $Source -SourceExportPath $PreProd -TargetExportPath $Dev -OutputPath $World.Out -Mode $Mode -IncludeRemovals $IncludeRemovals `
             -ApprovalsRoot (Join-Path $World.Root 'approvals') -ConfigPath (Join-Path $World.Root 'cfg') `
             -BuildScript (Join-Path $fakes 'Build.ps1') -LcmScript (Join-Path $fakes 'Lcm.ps1') -LcmHost $script:Pwsh `
             -ConnectScript (Join-Path $fakes 'Connect.ps1') -DisconnectScript (Join-Path $fakes 'Disconnect.ps1') 6>&1 3>$null
@@ -121,6 +125,30 @@ Describe 'pipelines\scripts\Invoke-PipelineApprovedApply.ps1 guards' {
         $log[-1] | Should -Be 'disconnect dev Writer'
     }
 
+    It 'compiles for the tenant the list is for: PreProd as the target uses PreProd''s Writer app, its domain (also as the organization name) and its own certificate' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{ '01-AADGroup-Changes|Apply' = @{ InDesiredState = @('[AADGroup]AADGroup-Finance'); NotInDesiredState = @() } }
+        Invoke-ApprovedApply $w -Mode Apply -Target PreProd -Source Prod | Out-Null
+        $log = Get-Log $w
+        $log | Should -Contain 'build tenants expected=preprod source=prod domain=contoso-pre.onmicrosoft.com org=contoso-pre.onmicrosoft.com'
+        $log | Should -Contain 'connect PreProd expected=0123456789ABCDEF0123456789ABCDEF01234567'
+        $log[-1] | Should -Be 'disconnect preprod Writer'
+    }
+
+    It 'stops before any tenant access when the source and the target are the same tenant' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{}
+        { Invoke-ApprovedApply $w -Target Dev -Source Dev } | Should -Throw '*itself*'
+        @(Get-Log $w).Count | Should -Be 0
+    }
+
+    It 'stops, saying so, when the target tenant has no Writer app in its config' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{}
+        { Invoke-ApprovedApply $w -Target Prod -Source Dev } | Should -Throw '*WriterAppId is missing*'
+        @(Get-Log $w).Count | Should -Be 0
+    }
+
     It 'disconnects even when the LCM fails, and reports the item as Failed' {
         $w = New-World
         Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{ '01-AADGroup-Changes|Apply' = @{ Error = 'LCM exploded'; InDesiredState = @(); NotInDesiredState = @() } }
@@ -138,13 +166,13 @@ Describe 'pipelines\scripts\Invoke-PipelineApprovedApply.ps1 export folders' {
         Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{}
         $pre = Join-Path $w.Root 'pre'
         $dev = Join-Path $w.Root 'dev'
-        New-Item -ItemType Directory -Path (Join-Path $pre 'PreProdExport') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $pre 'ProdExport') -Force | Out-Null
         New-Item -ItemType Directory -Path $dev -Force | Out-Null
-        Set-Content (Join-Path $pre 'PreProdExport\export.ps1') -Value '# x'
+        Set-Content (Join-Path $pre 'ProdExport\export.ps1') -Value '# x'
         Set-Content (Join-Path $dev 'export.ps1') -Value '# x'
-        Invoke-ApprovedApply $w -PreProd $pre -Dev $dev | Out-Null
+        Invoke-ApprovedApply $w -PreProd $pre -Dev $dev -Source Prod | Out-Null
         $paths = @(Get-Log $w | Where-Object { $_ -like 'paths *' })[0]
-        $paths | Should -BeLike "*src=$(Join-Path $pre 'PreProdExport') *"
+        $paths | Should -BeLike "*src=$(Join-Path $pre 'ProdExport') *"
         $paths | Should -BeLike "*tgt=$dev"
     }
 
@@ -225,7 +253,7 @@ Describe 'pipelines\scripts\Invoke-PipelineApprovedApply.ps1 convergence and ear
         $env:PE_FAKE_BUILD_FAIL = '1'
         { Invoke-ApprovedApply $w } | Should -Throw '*not complete*'
         (Test-Path $w.Out) | Should -BeFalse
-        (Get-Log $w) | Should -Not -Contain 'connect expected=0123456789ABCDEF0123456789ABCDEF01234567'
+        (Get-Log $w) | Should -Not -Contain 'connect Dev expected=0123456789ABCDEF0123456789ABCDEF01234567'
         $env:PE_FAKE_BUILD_FAIL = $null
     }
 

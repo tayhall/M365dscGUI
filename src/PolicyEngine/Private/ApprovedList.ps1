@@ -40,11 +40,11 @@ function Assert-PEApprovedList
 
     $fail = { param ($message) throw "Approved list ${Label}: $message" }
     $checkNames = {
-        param ($object, [string[]]$allowed, [string]$where)
+        param ($object, [string[]]$allowed, [string]$where, [string[]]$optional = @())
         $present = Get-PEApprovedPropertyName $object
         foreach ($name in $present)
         {
-            if ($name -cnotin $allowed) { & $fail "unknown property '$name' in $where." }
+            if ($name -cnotin $allowed -and $name -cnotin $optional) { & $fail "unknown property '$name' in $where." }
         }
         foreach ($name in $allowed)
         {
@@ -54,12 +54,19 @@ function Assert-PEApprovedList
     $isoUtc = '\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z'
     $control = '[\p{Cc}]'
 
-    & $checkNames $List @('Format', 'CreatedUtc', 'ApprovedBy', 'Tenant', 'ModuleVersion', 'Source', 'Target', 'Items', 'Counts') 'the list'
+    & $checkNames $List @('Format', 'CreatedUtc', 'ApprovedBy', 'Tenant', 'ModuleVersion', 'Source', 'Target', 'Items', 'Counts') 'the list' -optional @('SourceTenant')
     if ("$($List.Format)" -ne '1') { & $fail "Format must be 1 (found '$($List.Format)')." }
     if ([string]$List.CreatedUtc -cnotmatch $isoUtc) { & $fail 'CreatedUtc must be a UTC time like 2026-11-03T10:00:00Z.' }
     $approvedBy = [string]$List.ApprovedBy
     if ($approvedBy.Length -lt 1 -or $approvedBy.Length -gt 100 -or $approvedBy -match $control) { & $fail 'ApprovedBy must be 1 to 100 characters with no control characters.' }
     if ([string]$List.Tenant -cnotmatch '\A[a-z0-9][a-z0-9-]{0,39}\z') { & $fail "Tenant must be a lowercase slug (found '$($List.Tenant)')." }
+    # The tenant the source export is of. Lists made before tenants could be chosen have none: they were always PreProd's.
+    if ($null -ne (Get-PEApprovedValue $List 'SourceTenant'))
+    {
+        $sourceTenant = [string](Get-PEApprovedValue $List 'SourceTenant')
+        if ($sourceTenant -cnotmatch '\A[a-z0-9][a-z0-9-]{0,39}\z') { & $fail "SourceTenant must be a lowercase slug (found '$sourceTenant')." }
+        if ($sourceTenant -ceq [string]$List.Tenant) { & $fail "SourceTenant and Tenant are both '$sourceTenant': a tenant cannot be brought in line with itself." }
+    }
     if ([string]$List.ModuleVersion -notmatch '\A\d+(\.\d+){1,3}\z') { & $fail "ModuleVersion looks wrong ('$($List.ModuleVersion)')." }
 
     foreach ($side in 'Source', 'Target')

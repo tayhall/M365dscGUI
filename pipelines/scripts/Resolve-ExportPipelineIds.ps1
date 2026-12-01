@@ -23,7 +23,14 @@ param
     # The tenants this run needs, comma separated (for example Dev,PreProd). A pipeline that is missing for one of them stops the run, naming it.
     # A missing pipeline of any other tenant only warns, so a run that does not use it still works. Default: PreProd and Dev (Prod never).
     [ValidatePattern('\A(Dev|PreProd|Prod)(,(Dev|PreProd|Prod))*\z')]
-    [string]$Require = 'PreProd,Dev'
+    [string]$Require = 'PreProd,Dev',
+
+    # Optional: also publish SOURCE_EXPORT_ID and TARGET_EXPORT_ID, the ids of the export pipelines of these two tenants (the approved apply).
+    [ValidateSet('', 'Dev', 'PreProd', 'Prod')]
+    [string]$SourceTenant = '',
+
+    [ValidateSet('', 'Dev', 'PreProd', 'Prod')]
+    [string]$TargetTenant = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,3 +74,5 @@ $map = @(@(('Dev', $devId), ('PreProd', $preProdId), ('Prod', $prodId)) | Where-
 if ($preProdId) { "##vso[task.setvariable variable=EXPORT_PREPROD_ID]$preProdId" }
 if ($devId) { "##vso[task.setvariable variable=EXPORT_DEV_ID]$devId" }
 if ($prodId) { "##vso[task.setvariable variable=EXPORT_PROD_ID]$prodId" }
+$idOf = @{ Dev = $devId; PreProd = $preProdId; Prod = $prodId }
+foreach ($pair in @(@('SOURCE', $SourceTenant), @('TARGET', $TargetTenant))) { if ($pair[1]) { "##vso[task.setvariable variable=$($pair[0])_EXPORT_ID]$($idOf[$pair[1]])" } }

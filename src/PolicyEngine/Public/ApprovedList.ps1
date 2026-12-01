@@ -5,15 +5,17 @@ function New-PEApprovedList
     Builds an approved list: the items a reviewer accepted, by name, with the two exports they were reviewed against.
 
     .DESCRIPTION
-    An item is @{ Action = Create|Update|Remove; ResourceType; Key; ExcludedProperties = @() }. Source is the PreProd export and
-    Target the Dev export, each @{ Run = '<digits>'; ExportedAt = '<UTC ISO 8601>'; Fingerprint = '<64 hex>' }. The list never
+    An item is @{ Action = Create|Update|Remove; ResourceType; Key; ExcludedProperties = @() }. Source is the export of SourceTenant (the reference) and
+    Target the export of Tenant (the tenant the list is applied to), each @{ Run = '<digits>'; ExportedAt = '<UTC ISO 8601>'; Fingerprint = '<64 hex>' }. The list never
     holds a property value. Counts are worked out from the items.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param
     (
+        # The tenant the list is applied to (the target); SourceTenant is the tenant the source export is of.
         [Parameter(Mandatory)] [string]$Tenant,
+        [string]$SourceTenant = 'preprod',
         [Parameter(Mandatory)] [string]$ApprovedBy,
         [Parameter(Mandatory)] [hashtable]$Source,
         [Parameter(Mandatory)] [hashtable]$Target,
@@ -42,6 +44,7 @@ function New-PEApprovedList
         CreatedUtc    = $CreatedUtc.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         ApprovedBy    = $ApprovedBy
         Tenant        = $Tenant
+        SourceTenant  = $SourceTenant
         ModuleVersion = $ModuleVersion
         Source        = & $side $Source
         Target        = & $side $Target

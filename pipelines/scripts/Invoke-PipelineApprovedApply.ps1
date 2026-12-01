@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Applies (or only tests) an approved list (approvals\*.json) on Dev: builds the MOF files for exactly the approved items and runs them through the LCM.
+    Applies (or only tests) an approved list (approvals\*.json) on its target tenant (Dev, PreProd or Prod): builds the MOF files for exactly the approved items and runs them through the LCM.
 .DESCRIPTION
-    The whole approved-apply step. Run it from an AzurePowerShell task on the Dev service connection. In this order:
+    The whole approved-apply step. Run it from an AzurePowerShell task on the target tenant's service connection. In this order:
       G9   the run must be on the default branch and the list must be inside the approvals folder, checked before any tenant access
-      1    Dev's identifiers come from pipelines\config\Dev.psd1; the Writer certificate's thumbprint is read from Key Vault (nothing is imported yet)
+      1    the target's identifiers come from pipelines\config\<TargetTenant>.psd1; the Writer certificate's thumbprint is read from Key Vault (nothing is imported yet)
       2    tools\Invoke-PEApprovedBuild.ps1 compiles one MOF per resource type and phase for the approved items only, behind its own guards
-           (G1 complete exports, G7 the exports are the ones the list names, G8 the Dev export is not too old). The counts per type and action
+           (G1 complete exports, G7 the exports are the ones the list names, G8 the target's export is not too old). The counts per type and action
            (for example "Create 10 AADGroup") are printed here, and the outcomes the build already knows (NoActionRequired, Skipped, NotGenerated)
       3    the Writer certificate is imported (it must be the one the MOFs were compiled with) and always removed again
       4    the LCM test runs for every configuration first: it is the preview of what will change, not a gate (items about to be created are
@@ -24,17 +24,26 @@ param
     [Parameter(Mandatory)]
     [string]$ListPath,
 
-    # The PreProdExport / DevExport artifact folders of the export runs the list names.
+    # The tenant the list brings in line (the pipeline's target; the list must be for it) and the tenant of the source export (the list's SourceTenant).
     [Parameter(Mandatory)]
-    [string]$PreProdExportPath,
+    [ValidateSet('Dev', 'PreProd', 'Prod')]
+    [string]$TargetTenant,
 
     [Parameter(Mandatory)]
-    [string]$DevExportPath,
+    [ValidateSet('Dev', 'PreProd', 'Prod')]
+    [string]$SourceTenant,
+
+    # The <Tenant>Export artifact folders of the export runs the list names (source = the reference, target = the tenant being changed).
+    [Parameter(Mandatory)]
+    [string]$SourceExportPath,
+
+    [Parameter(Mandatory)]
+    [string]$TargetExportPath,
 
     [Parameter(Mandatory)]
     [string]$OutputPath,
 
-    # Test (default): only the LCM test, nothing is written to Dev. Apply: changes Dev.
+    # Test (default): only the LCM test, nothing is written to the target. Apply: changes the target.
     [ValidateSet('Test', 'Apply')]
     [string]$Mode = 'Test',
 
@@ -42,7 +51,7 @@ param
     [ValidateSet('True', 'False')]
     [string]$IncludeRemovals = 'False',
 
-    # G8: the Dev export named in the list must not be older than this.
+    # G8: the target's export named in the list must not be older than this.
     [ValidateRange(1, 365)]
     [int]$MaxAgeDays = 7,
 
@@ -61,7 +70,7 @@ param
 )
 
 $ErrorActionPreference = 'Stop'
-# The test hook parameters exist so the whole run can be tested offline. They swap the scripts that run against Dev and the folder the
+# The test hook parameters exist so the whole run can be tested offline. They swap the scripts that run against the target and the folder the
 # location guard checks, so they are refused unless the environment variable PE_TEST_HOOKS is 1 (the pipeline never sets it).
 $usedHooks = @('ApprovalsRoot', 'ConfigPath', 'BuildScript', 'LcmScript', 'LcmHost', 'ConnectScript', 'DisconnectScript' | Where-Object { $PSBoundParameters.ContainsKey($_) })
 if ($usedHooks.Count -gt 0 -and $env:PE_TEST_HOOKS -ne '1')
@@ -69,6 +78,8 @@ if ($usedHooks.Count -gt 0 -and $env:PE_TEST_HOOKS -ne '1')
     throw "The parameter(s) $($usedHooks -join ', ') are test hooks and are only accepted when PE_TEST_HOOKS is 1. Nothing was done."
 }
 $withRemovals = ($IncludeRemovals -eq 'True')
+if ($SourceTenant -eq $TargetTenant) { throw "The source and the target are both ${TargetTenant}: a tenant cannot be brought in line with itself. Nothing was done." }
+$targetSlug = $TargetTenant.ToLowerInvariant()
 
 # G9: only from the default branch, only a list that was committed to the approvals folder. Before any tenant access.
 $listFull = & (Join-Path $PSScriptRoot 'Test-ApprovalLocation.ps1') -ListPath $ListPath -ApprovalsRoot $ApprovalsRoot -DefaultBranch $DefaultBranch
@@ -81,16 +92,19 @@ $resolveExport = {
     if (Test-Path -LiteralPath (Join-Path $inner 'export.ps1')) { return $inner }
     throw "No export.ps1 in the $label export download folder $path (or in $inner). Check the download step for the $artifact artifact. Nothing was done."
 }
-$PreProdExportPath = & $resolveExport $PreProdExportPath 'PreProdExport' 'PreProd'
-$DevExportPath = & $resolveExport $DevExportPath 'DevExport' 'Dev'
+$SourceExportPath = & $resolveExport $SourceExportPath "${SourceTenant}Export" $SourceTenant
+$TargetExportPath = & $resolveExport $TargetExportPath "${TargetTenant}Export" $TargetTenant
 
-$dev = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment Dev -Require TenantDomain, OrganizationName, WriterAppId -ConfigPath $ConfigPath
-$thumbprint = & $ConnectScript -Environment Dev -Role Writer -ThumbprintOnly -ConfigPath $ConfigPath
+$target = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain, WriterAppId -ConfigPath $ConfigPath
+# The Exchange organization name is the tenant's onmicrosoft.com domain unless the config file says otherwise.
+$organizationName = if ($target.OrganizationName -and $target.OrganizationName -notmatch 'CHANGE-ME') { $target.OrganizationName } else { $target.TenantDomain }
+$thumbprint = & $ConnectScript -Environment $TargetTenant -Role Writer -ThumbprintOnly -ConfigPath $ConfigPath
 
 # The output folder is created by the build, after its guards have held: a run that is stopped leaves nothing behind.
 $buildPath = Join-Path $OutputPath 'build'
-& $BuildScript -ListPath $listFull -SourceExportPath $PreProdExportPath -TargetExportPath $DevExportPath -TargetTenantDomain $dev.TenantDomain `
-    -OutputPath $buildPath -MaxAgeDays $MaxAgeDays -ApplicationId $dev.WriterAppId -CertificateThumbprint $thumbprint -OrganizationName $dev.OrganizationName
+& $BuildScript -ListPath $listFull -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -TargetTenantDomain $target.TenantDomain `
+    -OutputPath $buildPath -MaxAgeDays $MaxAgeDays -ApplicationId $target.WriterAppId -CertificateThumbprint $thumbprint -OrganizationName $organizationName `
+    -ExpectedTenant $targetSlug -ExpectedSourceTenant $SourceTenant.ToLowerInvariant()
 
 New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
 $OutputPath = (Resolve-Path -LiteralPath $OutputPath).ProviderPath
@@ -119,7 +133,7 @@ try
 {
     if ($configs.Count -gt 0)
     {
-        & $ConnectScript -Environment Dev -Role Writer -ExpectedThumbprint $thumbprint -ConfigPath $ConfigPath
+        & $ConnectScript -Environment $TargetTenant -Role Writer -ExpectedThumbprint $thumbprint -ConfigPath $ConfigPath
 
         # The preview: every configuration is tested first. Not a gate.
         foreach ($config in $configs)
@@ -179,7 +193,7 @@ catch
 }
 finally
 {
-    & $DisconnectScript -Slug dev -Role Writer
+    & $DisconnectScript -Slug $targetSlug -Role Writer
 }
 
 # What the LCM test found already in the desired state travels with each configuration (a stub when nothing was applied).
@@ -219,7 +233,7 @@ if ($testFailures.Count -gt 0)
 }
 if ($Mode -eq 'Test')
 {
-    "Test only: nothing was written to Dev. Run again with mode Apply (behind the environment approval) to apply $($t.ToApply) item(s)."
+    "Test only: nothing was written to $TargetTenant. Run again with mode Apply (behind the environment approval) to apply $($t.ToApply) item(s)."
     if ($testFailures.Count -gt 0) { throw "The LCM test failed for: $($testFailures -join ' | ')" }
 }
 elseif (-not $result.Complete)

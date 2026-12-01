@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Asks Azure DevOps to keep the two export runs an approved list names, so the same list can be applied again later (G7).
+    Asks Azure DevOps to keep the two export runs (source and target) an approved list names, so the same list can be applied again later (G7).
 .DESCRIPTION
     Without this, retention could delete the export artifacts the list pins by hash and a re-run of the list would fail. One call creates a
     retention lease on each run (POST {collection}{project}/_apis/build/retention/leases, api-version 7.1) with the pipeline's own access
@@ -11,20 +11,20 @@ param
 (
     [Parameter(Mandatory)]
     [ValidatePattern('\A\d{1,12}\z')]
-    [string]$PreProdRun,
+    [string]$SourceRun,
 
     [Parameter(Mandatory)]
     [ValidatePattern('\A\d{1,12}\z')]
-    [string]$DevRun,
+    [string]$TargetRun,
 
-    # The pipeline (definition) ids of the two export pipelines.
+    # The pipeline (definition) ids of the two export pipelines (the source tenant's and the target tenant's).
     [Parameter(Mandatory)]
     [ValidatePattern('\A\d{1,9}\z')]
-    [string]$PreProdDefinitionId,
+    [string]$SourceDefinitionId,
 
     [Parameter(Mandatory)]
     [ValidatePattern('\A\d{1,9}\z')]
-    [string]$DevDefinitionId,
+    [string]$TargetDefinitionId,
 
     [ValidateRange(1, 3650)]
     [int]$DaysValid = 60
@@ -38,14 +38,14 @@ try
     if (-not $collection -or -not $project -or -not $env:SYSTEM_ACCESSTOKEN) { throw 'SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT or the access token is not available (map System.AccessToken into the step).' }
     $uri = "$collection/$([System.Uri]::EscapeDataString($project))/_apis/build/retention/leases?api-version=7.1"
     $body = ConvertTo-Json -InputObject @(
-        [ordered]@{ daysValid = $DaysValid; definitionId = [int]$PreProdDefinitionId; ownerId = 'approved-apply'; protectPipeline = $false; runId = [int]$PreProdRun }
-        [ordered]@{ daysValid = $DaysValid; definitionId = [int]$DevDefinitionId; ownerId = 'approved-apply'; protectPipeline = $false; runId = [int]$DevRun }
+        [ordered]@{ daysValid = $DaysValid; definitionId = [int]$SourceDefinitionId; ownerId = 'approved-apply'; protectPipeline = $false; runId = [int]$SourceRun }
+        [ordered]@{ daysValid = $DaysValid; definitionId = [int]$TargetDefinitionId; ownerId = 'approved-apply'; protectPipeline = $false; runId = [int]$TargetRun }
     ) -Compress
     Invoke-RestMethod -Method Post -Uri $uri -Body $body -ContentType 'application/json' -Headers @{ Authorization = "Bearer $($env:SYSTEM_ACCESSTOKEN)" } | Out-Null
-    "Retention: export runs $PreProdRun and $DevRun are kept for $DaysValid days."
+    "Retention: export runs $SourceRun and $TargetRun are kept for $DaysValid days."
 }
 catch
 {
     $reason = (([string]$_.Exception.Message) -split "`r?`n")[0]
-    Write-Host "##vso[task.logissue type=warning]Could not keep export runs $PreProdRun and $DevRun (retention lease): $reason. Applying this list again later only works while Azure DevOps still has those artifacts."
+    Write-Host "##vso[task.logissue type=warning]Could not keep export runs $SourceRun and $TargetRun (retention lease): $reason. Applying this list again later only works while Azure DevOps still has those artifacts."
 }

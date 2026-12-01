@@ -420,3 +420,10 @@ Describe 'template expressions are only where Azure DevOps allows them' {
         }
     }
 }
+
+Describe 'the export pipelines allow a long export' {
+    It 'every export pipeline has a 720 minute timeout' {
+        $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod' })
+        foreach ($f in 'Export-Dev.yaml', 'Export-PreProd.yaml', 'Export-Prod.yaml') { (Get-Content (Join-Path $out $f) -Raw) | Should -Match 'timeoutInMinutes: 720\b' }
+    }
+}

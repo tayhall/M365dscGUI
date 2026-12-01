@@ -33,8 +33,8 @@ param
     [ValidatePattern('\A[\w .#()-]{0,100}\z')]
     [string]$DevRun = '',
 
-    # The two tenants compared. Only PreProd to Dev (the default) builds MOF files and an approvable report; any other pair gives the
-    # comparison as a read-only report (nothing could be applied) and reads no certificate.
+    # The two tenants compared: the target is brought in line with the source. Any pair builds MOF files and an approvable report, using the
+    # target's Writer app.
     [ValidateSet('Dev', 'PreProd', 'Prod')]
     [string]$SourceTenant = 'PreProd',
 
@@ -72,50 +72,29 @@ if (-not $PSBoundParameters.ContainsKey('CompleteWorkloads'))
     $CompleteWorkloads = & (Join-Path $PSScriptRoot 'Resolve-WorkloadChoice.ps1') -Choice $Workload
 }
 
-if (-not ($SourceTenant -eq 'PreProd' -and $TargetTenant -eq 'Dev'))
-{
-    # Any other pair: the comparison as a read-only report. No certificate, no MOF files, no approved list (nothing could be applied).
-    $targetConfig = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain -ConfigPath $ConfigPath
-    New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
-    [ordered]@{
-        SourceTenant = $SourceTenant; TargetTenant = $TargetTenant; ReadOnly = $true; Workload = $Workload
-        SourceExportRun = $(if ($PreProdRun) { $PreProdRun } else { '(unknown)' }); TargetExportRun = $(if ($DevRun) { $DevRun } else { '(unknown)' })
-        GeneratedAtUtc = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm')
-    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputPath 'summary.json') -Encoding utf8
-    if ($PreProdRun -match '\A\d{1,12}\z' -and $DevRun -match '\A\d{1,12}\z')
-    {
-        try
-        {
-            & $ReportTool -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-                -TargetTenantDomain $targetConfig.TenantDomain -CompleteWorkload $CompleteWorkloads -SourceRun $PreProdRun -TargetRun $DevRun `
-                -Tenant $TargetTenant.ToLowerInvariant() -SourceLabel $SourceTenant -TargetLabel $TargetTenant `
-                -ReadOnlyReason "Read-only comparison: only PreProd to Dev can be applied (this is $SourceTenant to $TargetTenant)."
-        }
-        catch
-        {
-            $reason = (([string]$_.Exception.Message) -split "`r?`n")[0]
-            Write-Host "##vso[task.logissue type=warning]drift-report.html was not built: $reason"
-        }
-    }
-    else { Write-Host 'The export run ids are not numeric, so drift-report.html was not built.' }
-    "Compared $SourceTenant with ${TargetTenant}: report only (nothing here can be applied)."
-    return
-}
-
-$dev = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment Dev -Require TenantDomain, OrganizationName, WriterAppId -ConfigPath $ConfigPath
-$thumbprint = & $ConnectScript -Environment Dev -Role Writer -ThumbprintOnly
+# Any pair of tenants: the target is whichever tenant is chosen as To, brought in line with From. The target's Writer app (its config file and
+# Key Vault certificate) is what the generated configuration is compiled with; the approval gate of the tenant is an Azure DevOps environment.
+$target = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain, WriterAppId -ConfigPath $ConfigPath
+# The Exchange organization name is the tenant's onmicrosoft.com domain unless the config file says otherwise.
+$organizationName = if ($target.OrganizationName -and $target.OrganizationName -notmatch 'CHANGE-ME') { $target.OrganizationName } else { $target.TenantDomain }
+$thumbprint = & $ConnectScript -Environment $TargetTenant -Role Writer -ThumbprintOnly
 
 & $CompareTool `
     -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-    -TargetTenantDomain $dev.TenantDomain -CompleteWorkload $CompleteWorkloads -MofLayout $MofLayout `
-    -Compile -ApplicationId $dev.WriterAppId -CertificateThumbprint $thumbprint -OrganizationName $dev.OrganizationName
+    -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -MofLayout $MofLayout `
+    -Compile -ApplicationId $target.WriterAppId -CertificateThumbprint $thumbprint -OrganizationName $organizationName
 
 $summaryPath = Join-Path $OutputPath 'summary.json'
 $summary = Get-Content $summaryPath -Raw | ConvertFrom-Json
 $summary | Add-Member -NotePropertyName GeneratedAtUtc -NotePropertyValue ([datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm')) -Force
 $summary | Add-Member -NotePropertyName Workload -NotePropertyValue $Workload -Force
-$summary | Add-Member -NotePropertyName PreProdExportRun -NotePropertyValue $(if ($PreProdRun) { $PreProdRun } else { '(unknown)' }) -Force
-$summary | Add-Member -NotePropertyName DevExportRun -NotePropertyValue $(if ($DevRun) { $DevRun } else { '(unknown)' }) -Force
+$summary | Add-Member -NotePropertyName SourceTenant -NotePropertyValue $SourceTenant -Force
+$summary | Add-Member -NotePropertyName TargetTenant -NotePropertyValue $TargetTenant -Force
+$summary | Add-Member -NotePropertyName SourceExportRun -NotePropertyValue $(if ($PreProdRun) { $PreProdRun } else { '(unknown)' }) -Force
+$summary | Add-Member -NotePropertyName TargetExportRun -NotePropertyValue $(if ($DevRun) { $DevRun } else { '(unknown)' }) -Force
+# The names the Apply pipelines read until they move to SourceExportRun / TargetExportRun.
+$summary | Add-Member -NotePropertyName PreProdExportRun -NotePropertyValue $summary.SourceExportRun -Force
+$summary | Add-Member -NotePropertyName DevExportRun -NotePropertyValue $summary.TargetExportRun -Force
 $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $summaryPath -Encoding utf8
 
 # The HTML drift report: tick the items to apply, download approved.json. It records the two export run ids so Apply can fetch the very same
@@ -127,7 +106,8 @@ if ($PreProdRun -match '\A\d{1,12}\z' -and $DevRun -match '\A\d{1,12}\z')
     {
         & $ReportTool `
             -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-            -TargetTenantDomain $dev.TenantDomain -CompleteWorkload $CompleteWorkloads -SourceRun $PreProdRun -TargetRun $DevRun
+            -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -SourceRun $PreProdRun -TargetRun $DevRun `
+            -Tenant $TargetTenant.ToLowerInvariant() -SourceLabel $SourceTenant -TargetLabel $TargetTenant
     }
     catch
     {

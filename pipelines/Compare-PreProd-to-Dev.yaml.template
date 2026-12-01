@@ -2,9 +2,9 @@ name: 'Compare ${{ parameters.from }} to ${{ parameters.to }} ${{ parameters.wor
 
 trigger: none
 
-# Compares the latest successful Full export of one tenant (from) with that of another (to), or the exports you name. Only PreProd to Dev builds
-# the MOF files and a report you can approve from; any other pair gives the comparison as a read-only report. The exports are found at run time by
-# the names of the export pipelines. Dev's identifiers (for PreProd to Dev) are in pipelines/config/Dev.psd1.
+# Compares the latest successful Full export of one tenant (from) with that of another (to), or the exports you name. Every pair builds
+# the MOF files and a report you can approve from (the To tenant is brought in line with From; its Writer app and the service connection chosen below are used). The exports are found at run time by
+# the names of the export pipelines. Each tenant's identifiers are in pipelines/config/<Tenant>.psd1.
 parameters:
   - name: from
     displayName: 'From: the tenant that is the reference (what the other should look like)'

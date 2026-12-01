@@ -74,8 +74,8 @@ Describe 'tools\New-PEDriftReport.ps1' {
         $ast = [System.Management.Automation.Language.Parser]::ParseInput($script, [ref]$null, [ref]$null)
         $try = $ast.FindAll({ param ($n) $n -is [System.Management.Automation.Language.TryStatementAst] }, $true) |
             Where-Object { $_.Body.Extent.Text -match '\$ReportTool' }
-        # One for PreProd to Dev, one for the read-only report of any other pair: both only warn.
-        @($try).Count | Should -Be 2
+        # One report call for every pair of tenants; it only warns.
+        @($try).Count | Should -Be 1
         foreach ($t in $try) { $t.CatchClauses[0].Body.Extent.Text | Should -Match 'task\.logissue type=warning' }
     }
 

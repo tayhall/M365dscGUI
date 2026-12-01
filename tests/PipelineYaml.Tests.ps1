@@ -65,7 +65,8 @@ Describe 'pipelines\scripts\New-PipelineYaml.ps1 and the approved-apply pipeline
 
     It 'is gated by the environment approval, tests by default, and always removes the certificate' {
         $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
-        $text | Should -Match "(?s)environment:\s+\$\{\{ if eq\(parameters\.target, 'Dev'\) \}\}:\s+name: 'm365-dev'"
+        $text | Should -Match "(?s)environment:\s+name: \$\{\{ parameters\.environments\[parameters\.target\] \}\}"
+        $text | Should -Match "(?s)Dev: 'm365-dev'"
         $text | Should -Match '(?s)name: mode.*?default: Test'
         $text | Should -Match '(?s)Disconnect-PipelineTenant\.ps1.*?condition: always\(\)'
         $text | Should -Match 'ApprovedApplyReport'
@@ -363,8 +364,9 @@ Describe 'New-PipelineYaml.ps1 per-tenant pools' {
         (Get-Content (Join-Path $out 'Export-Prod.yaml') -Raw) | Should -Match "(?m)^pool:\s+name: 'ProdAgents'"
         (Get-Content (Join-Path $out 'Export-Dev.yaml') -Raw) | Should -Match "(?m)^pool:\s+name: 'Agents'"
         $compare = Get-Content (Join-Path $out 'Compare-PreProd-to-Dev.yaml') -Raw
-        $compare | Should -Match "(?s)pool:\s+\$\{\{ if eq\(parameters\.to, 'Dev'\) \}\}:\s+name: 'Agents'\s+\$\{\{ elseif eq\(parameters\.to, 'PreProd'\) \}\}:\s+name: 'PreAgents'\s+\$\{\{ elseif eq\(parameters\.to, 'Prod'\) \}\}:\s+name: 'ProdAgents'"
-        (Get-Content (Join-Path $out 'Tenant-Changes.yaml') -Raw) | Should -Match "(?s)pool:\s+\$\{\{ if eq\(parameters\.tenant, 'Dev'\) \}\}:.*?elseif eq\(parameters\.tenant, 'Prod'\) \}\}:\s+name: 'ProdAgents'"
+        $compare | Should -Match "(?s)pool:\s+name: \$\{\{ parameters\.pools\[parameters\.to\] \}\}"
+        $compare | Should -Match "(?s)name: pools.*?Dev: 'Agents'\s+PreProd: 'PreAgents'\s+Prod: 'ProdAgents'"
+        (Get-Content (Join-Path $out 'Tenant-Changes.yaml') -Raw) | Should -Match "(?s)Prod: 'ProdAgents'.*?pool:\s+name: \$\{\{ parameters\.pools\[parameters\.tenant\] \}\}"
     }
     It 'without Prod set up there is no Prod pool branch' {
         $out = New-Yaml (New-Settings -Extra @{ PreProdPool = 'PreAgents' })
@@ -377,15 +379,16 @@ Describe 'the approved apply for any target tenant' {
         $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod'; PreProdPool = 'PreAgents'; ProdPool = 'ProdAgents'; PreProdEnvironment = 'env-pre'; ProdEnvironment = 'env-prod' })
         $text = Get-Content (Join-Path $out 'Apply-Approved.yaml') -Raw
         $text | Should -Match "(?s)- name: target.*?default: Dev.*?- Dev\s+- PreProd\s+- Prod"
-        $text | Should -Match "(?s)environment:\s+\$\{\{ if eq\(parameters\.target, 'Dev'\) \}\}:\s+name: 'm365-dev'\s+\$\{\{ elseif eq\(parameters\.target, 'PreProd'\) \}\}:\s+name: 'env-pre'\s+\$\{\{ elseif eq\(parameters\.target, 'Prod'\) \}\}:\s+name: 'env-prod'"
-        $text | Should -Match "(?s)pool:\s+\$\{\{ if eq\(parameters\.target, 'Dev'\) \}\}:\s+name: 'Agents'\s+\$\{\{ elseif eq\(parameters\.target, 'PreProd'\) \}\}:\s+name: 'PreAgents'\s+\$\{\{ elseif eq\(parameters\.target, 'Prod'\) \}\}:\s+name: 'ProdAgents'"
+        $text | Should -Match "(?s)name: environments.*?Dev: 'm365-dev'\s+PreProd: 'env-pre'\s+Prod: 'env-prod'"
+        $text | Should -Match "(?s)name: pools.*?Dev: 'Agents'\s+PreProd: 'PreAgents'\s+Prod: 'ProdAgents'"
+        $text | Should -Match "(?s)pool:\s+name: \$\{\{ parameters\.pools\[parameters\.target\] \}\}"
         $text | Should -Match "(?s)inputs:\s+\$\{\{ if eq\(parameters\.target, 'Dev'\) \}\}:\s+azureSubscription: 'sc-dev'\s+\$\{\{ elseif eq\(parameters\.target, 'PreProd'\) \}\}:\s+azureSubscription: 'sc-preprod'\s+\$\{\{ elseif eq\(parameters\.target, 'Prod'\) \}\}:\s+azureSubscription: 'sc-prod'"
     }
 
     It 'without Prod set up the target offers only Dev and PreProd, with the environments defaulting to m365-preprod' {
         $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
         $text | Should -Not -Match "parameters\.target, 'Prod'"
-        $text | Should -Match "name: 'm365-preprod'"
+        $text | Should -Match "PreProd: 'm365-preprod'"
         $text | Should -Not -Match '__[A-Z][A-Z_]*__'
     }
 
@@ -405,7 +408,7 @@ Describe 'template expressions are only where Azure DevOps allows them' {
         {
             $text = Get-Content (Join-Path $out $name) -Raw
             $text | Should -Not -Match '(?m)^pool:\s*\r?\n\s+\$\{\{'
-            $text | Should -Match '(?m)^    pool:\s*\r?\n\s+\$\{\{ if eq\(parameters\.'
+            $text | Should -Match '(?m)^    pool:\s*\r?\n\s+name: \$\{\{ parameters\.pools\['
         }
     }
 }

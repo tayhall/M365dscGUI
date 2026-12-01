@@ -128,6 +128,13 @@ function Get-TenantBranch
     if ($prodEnabled) { $lines += @("`${{ elseif eq(parameters.$Parameter, 'Prod') }}:", "  ${Key}: '$Prod'") }
     $lines
 }
+function Get-TenantMap
+{
+    param ([string]$Dev, [string]$PreProd, [string]$Prod)
+    $lines = @("Dev: '$Dev'", "PreProd: '$PreProd'")
+    if ($prodEnabled) { $lines += "Prod: '$Prod'" }
+    $lines
+}
 $expansions = [ordered]@{
     # The tenants a picker offers; Prod only when it is set up. The service connection of a Prod target (an elseif between Dev and the default).
     '__TENANT_CHOICES__'               = @('- Dev', '- PreProd') + @($(if ($prodEnabled) { '- Prod' }))
@@ -135,11 +142,9 @@ $expansions = [ordered]@{
     '__PROD_CONNECTION_BRANCH_TO__'    = @($(if ($prodEnabled) { "`${{ elseif eq(parameters.to, 'Prod') }}:"; "  azureSubscription: '$($values['ProdServiceConnection'])'" }))
     # The values of the workload picker of the export, Tenant-Changes and Compare pipelines: Full (the default workloads) and each workload by prefix.
     # The pool of the tenant a run is for (To in Compare, tenant in Tenant changes): Dev uses Pool; Prod only when it is set up.
-    '__POOL_BRANCHES_TO__'             = @(Get-TenantBranch 'to' 'name' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
-    '__POOL_BRANCHES_TENANT__'         = @(Get-TenantBranch 'tenant' 'name' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
-    # The apply pipeline's target (a parameter): its pool, the environment with the approval gate, and the service connection.
-    '__POOL_BRANCHES_TARGET__'         = @(Get-TenantBranch 'target' 'name' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
-    '__ENVIRONMENT_BRANCHES_TARGET__'  = @(Get-TenantBranch 'target' 'name' $values['DevEnvironment'] $values['PreProdEnvironment'] $values['ProdEnvironment'])
+    # Object parameters looked up by the tenant (a pool and an environment do not accept conditional blocks in Azure DevOps).
+    '__POOL_MAP__'                     = @(Get-TenantMap $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
+    '__ENVIRONMENT_MAP__'              = @(Get-TenantMap $values['DevEnvironment'] $values['PreProdEnvironment'] $values['ProdEnvironment'])
     '__CONNECTION_BRANCHES_TARGET__'   = @(Get-TenantBranch 'target' 'azureSubscription' $values['DevServiceConnection'] $values['PreProdServiceConnection'] $values['ProdServiceConnection'])
     '__WORKLOAD_CHOICES__'             =@('- Full') + @($workloadList | ForEach-Object { "- $($_.Prefix)" })
     '__AZ_POWERSHELL_VERSION__'        = @($(if ($azVersion) { 'azurePowerShellVersion: OtherVersion'; "preferredAzurePowerShellVersion: '$azVersion'" } else { 'azurePowerShellVersion: LatestVersion' }))

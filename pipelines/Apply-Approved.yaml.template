@@ -37,14 +37,26 @@ parameters:
     type: number
     default: 7
 
+  - name: pools
+    displayName: 'Agent pool of each tenant (generated from the settings; leave as it is)'
+    type: object
+    default:
+      __POOL_MAP__
+
+  - name: environments
+    displayName: 'Approval environment of each tenant (generated from the settings; leave as it is)'
+    type: object
+    default:
+      __ENVIRONMENT_MAP__
+
 jobs:
   # An approval and check on the target's environment is the gate before anything is written.
   - deployment: ApprovedApply
-    # The pool is chosen from the tenant (needs pwsh 7.6+ and local admin). It is set on the job: a pipeline-level pool does not allow template expressions.
+    # The pool is chosen from the tenant (needs pwsh 7.6+ and local admin). It is a value looked up in the pools parameter (generated from the settings), not a conditional block: Azure DevOps refuses those in a pool.
     pool:
-      __POOL_BRANCHES_TARGET__
+      name: ${{ parameters.pools[parameters.target] }}
     environment:
-      __ENVIRONMENT_BRANCHES_TARGET__
+      name: ${{ parameters.environments[parameters.target] }}
     strategy:
       runOnce:
         deploy:

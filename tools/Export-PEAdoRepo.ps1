@@ -4,7 +4,7 @@ Copies the files the Azure DevOps repo needs (pipelines\ado-manifest.psd1) into 
 
 .DESCRIPTION
 Reads the manifest, checks that every listed path exists, and copies it into -Destination (a clone of the ADO repo, or any folder).
-Nothing is deleted unless -RemoveStale is given. Never overwritten when they already exist in the destination, because they hold that
+Nothing is deleted unless -RemoveStale is given. Never copied, whether or not they exist in the destination, because they hold that
 repo's own values: pipelines\config\*.psd1, pipelines\pipeline.settings.psd1 and the generated pipelines\*.yaml.
 Files in the copied folders (pipelines, src, tools, tests, docs) that the manifest does not list are reported as stale;
 -RemoveStale deletes them, but never pipelines\config, settings or generated YAML, and never a .git folder.
@@ -77,7 +77,7 @@ $copied = 0; $kept = 0
 foreach ($rel in $wanted)
 {
     $target = Join-Path $dest $rel
-    if ((Test-Protected $rel) -and (Test-Path -LiteralPath $target)) { $kept++; continue }
+    if (Test-Protected $rel) { $kept++; continue }
     if ($PSCmdlet.ShouldProcess($target, 'Copy'))
     {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null

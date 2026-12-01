@@ -34,6 +34,13 @@ Describe 'Export-PEAdoRepo' {
         Get-Content (Join-Path $dest 'pipelines\config\Dev.psd1') | Should -Be 'mine'
         Get-Content (Join-Path $dest 'pipelines\Export-Dev.yaml') | Should -Be 'mine'
     }
+    It 'never copies the settings, the tenant config or generated YAML into a destination that has none of them' {
+        & $tool -Destination $dest 6>$null
+        Test-Path (Join-Path $dest 'pipelines\pipeline.settings.psd1') | Should -BeFalse
+        Test-Path (Join-Path $dest 'pipelines\config') | Should -BeFalse
+        @(Get-ChildItem (Join-Path $dest 'pipelines') -Filter *.yaml -ErrorAction SilentlyContinue).Count | Should -Be 0
+        Test-Path (Join-Path $dest 'pipelines\pipeline.settings.example.psd1') | Should -BeTrue
+    }
     It 'reports stale files and deletes them only with -RemoveStale, never .git' {
         & $tool -Destination $dest 6>$null
         New-Item -ItemType Directory -Force (Join-Path $dest 'tools'), (Join-Path $dest '.git') | Out-Null

@@ -6,7 +6,6 @@ Headless: no GUI, no worker. They call the PolicyEngine module and Microsoft365D
 | --- | --- |
 | `Export-PreProd.yaml`, `Export-Dev.yaml` and, when Prod is set up, `Export-Prod.yaml` (generated from the `.yaml.template` files) | Imports the tenant's Reader certificate from Key Vault, runs `tools\Export-M365DscTenant.ps1`, publishes `PreProdExport` / `DevExport`. What to export is one picker when you run it: Full or a single workload (see Configuration). |
 | `Compare-PreProd-to-Dev.yaml` | One Compare pipeline with a **From** and a **To** picker (Dev, PreProd, and Prod when it is set up; see "Compare" below). Finds the exports by the names of the export pipelines, runs `tools\Invoke-PEPipelineCompare.ps1` (PreProd to Dev only), publishes `DriftReport` (`drift-report.html`, `drift.csv`, `drift.json`, `Changes.ps1`, `Removals.ps1`, `Manual.json`, `MOF\Changes`, `MOF\Removals`). |
-| `Apply-Dev.yaml` | Applies the MOFs to Dev through the LCM (`tools\Invoke-PELcm.ps1`). Default mode is `Test`; Removals only when asked; gated by the `m365-dev` environment approval. |
 | `Apply-Approved.yaml` | Applies exactly the items of one approved list (`approvals/*.json`, from the drift report) to the **target** tenant you pick (Dev, PreProd or Prod; the list must be for it). Default mode `Test`; gated by the approval of that target's environment (`m365-dev`, `m365-preprod`, `m365-prod`), written into the generated file as literals (a second generated file, `Apply-Approved-Job.yaml`, holds the job: keep it beside `Apply-Approved.yaml`). See "Approved apply" below. |
 | `Tenant-Changes.yaml` | What changed in ONE tenant between two of its own exports. See "Tenant changes" below. |
 | `Bump-Dsc-Pin.yaml` | Changes the pinned Microsoft365DSC (and optionally Microsoft.Graph.Authentication) version in `src\PolicyEngine\Data\Versions.psd1` and opens a pull request. See "Bumping the DSC pins" below. |
@@ -63,17 +62,11 @@ Settings: optionally `DefaultBranch` in `pipeline.settings.psd1`. No pipeline id
 (`Resolve-ExportPipelineIds.ps1`, using the build service identity's View build definition permission). In Azure DevOps, a branch policy that requires a pull request review on `approvals/` is recommended: the pipeline checks the
 branch and the folder, not who reviewed the change.
 
-**MOF layout** (`mofLayout` on the compare pipeline, `Invoke-PEPipelineCompare.ps1 -MofLayout`):
-- `Combined` (default): `MOF\Changes` and `MOF\Removals`. Run Apply-Dev with `workloads` empty.
-- `PerWorkload`: `<Prefix>\MOF\Changes` and `<Prefix>\MOF\Removals` for each workload the PreProd export has records of. Run Apply-Dev with
-  `workloads` such as `AAD,Intune,EXO,Teams`; they are applied in that order (all Changes first, then, if ticked, all Removals).
-  Each workload is its own run of the same comparison with only that workload's PreProd records as the expected state. `drift.*` and
-  `Manual.json` always come from the full comparison.
 
 **The YAML stays thin.** Each pipeline is: install modules, one script step, publish. The logic and the checks live in the scripts, not in the YAML:
 - `scripts\Install-PipelineDependencies.ps1`: pinned Microsoft365DSC, its dependency manifest and Microsoft.Graph.Authentication, saved to
   `C:\Program Files\WindowsPowerShell\Modules` and added to the machine `PSModulePath`.
-- `scripts\Invoke-PipelineExport.ps1`, `Invoke-PipelineCompare.ps1`, `Invoke-PipelineApply.ps1`: the three pipeline steps. They read the config file,
+- `scripts\Invoke-PipelineExport.ps1`, `Invoke-PipelineCompare.ps1`, `Invoke-PipelineApprovedApply.ps1`: the pipeline steps. Only Export (the Reader certificate) and Apply-Approved (the Writer certificate) read a certificate; Compare and Tenant changes read two export artifacts and write files. They read the config file,
   call `Connect-PipelineTenant.ps1` (certificate from Key Vault; the thumbprint is taken from the certificate) and remove the certificate again in a
   `finally`; a last `condition: always()` step in each pipeline removes it again even if the agent process was killed (timeout, hard cancel).
 - `scripts\Get-PipelineConfig.ps1`: reads and validates `config\<Environment>.psd1`.
@@ -86,7 +79,7 @@ branch and the folder, not who reviewed the change.
 
 ## Compare: pick the two tenants
 
-`Compare-PreProd-to-Dev.yaml` (the file and the pipeline keep their old names because `Apply-Dev` finds this pipeline's `DriftReport` by name) has two pickers, **From** (the reference) and **To**, over Dev, PreProd and
+`Compare-PreProd-to-Dev.yaml` (the file keeps its old name) has two pickers, **From** (the reference) and **To**, over Dev, PreProd and
 Prod, a **workload** picker (Full or one workload, as in the export pipelines) and the optional `fromVersion` / `toVersion` (`latest`, the default, = the latest successful export of that series; Azure DevOps disables Run for an empty text parameter, so the fields are never empty; or a name such as `v9`). The workload picks the export series of both tenants (`Dev-AAD`, `PreProd-AAD`, ...), so the versions are that series' numbers; with one workload only that workload counts as complete, and PreProd to Dev builds the MOFs and the approvable report for that workload alone. The same tenant on both sides stops the run before anything is looked up;
 for two exports of one tenant use Tenant changes. The exports are found by the names in the settings (`ExportPreProdPipeline`, `ExportDevPipeline`, `ExportProdPipeline`), no ids. Only the export pipelines of the tenants you pick have to exist: a missing pipeline of a tenant this run does not use only warns (Compare and Tenant changes). The Apply pipelines still need both PreProd and Dev.
 
@@ -95,7 +88,7 @@ config file (`pipelines\config\<To>.psd1`) needs `WriterAppId` and its Key Vault
 runs on the To tenant's service connection. Every pair builds the MOF files and an approvable `drift-report.html` (tick items, download `approved.json`). `summary.json` names
 `SourceTenant`, `TargetTenant` and the two export run ids. The approval gate for writing to a tenant is an Azure DevOps environment on its apply pipeline.
 
-**Applying.** `Apply-Approved` takes the target as a parameter and applies a list to Dev, PreProd or Prod. The list records the tenant it changes (`Tenant`) and the tenant of the reference export (`SourceTenant`; a list made before this had none and is read as PreProd's), so the right two exports are downloaded by run id (`<Tenant>Export`) and pinned by hash. The target's `pipelines\config\<Target>.psd1` needs `WriterAppId` and its Key Vault the Writer certificate; the settings can name `PreProdPool` / `ProdPool` and `PreProdEnvironment` / `ProdEnvironment` (defaults: `Pool`, `m365-preprod`, `m365-prod`). `Apply-Dev` (the MOF path) is still Dev-only and refuses a compare run that targets another tenant before anything connects.
+**Applying.** `Apply-Approved` takes the target as a parameter and applies a list to Dev, PreProd or Prod. The list records the tenant it changes (`Tenant`) and the tenant of the reference export (`SourceTenant`; a list made before this had none and is read as PreProd's), so the right two exports are downloaded by run id (`<Tenant>Export`) and pinned by hash. The target's `pipelines\config\<Target>.psd1` needs `WriterAppId` and its Key Vault the Writer certificate; the settings can name `PreProdPool` / `ProdPool` and `PreProdEnvironment` / `ProdEnvironment` (defaults: `Pool`, `m365-preprod`, `m365-prod`). The older `Apply-Dev` (the MOF path) was retired: this is the only apply.
 
 **Prod is optional.** Set `ProdServiceConnection` (and, if the pipeline is named differently, `ExportProdPipeline`, default `M365DSC - Export Prod tenant`) in `pipeline.settings.psd1`, fill in
 `pipelines\config\Prod.psd1` (a Reader app, like PreProd), generate the YAML and create the `Export-Prod` pipeline. Without `ProdServiceConnection` there is no Prod anywhere: no `Export-Prod.yaml`, and Prod is not offered in the Compare
@@ -115,19 +108,17 @@ compare pipeline, so the report shows only the tenant's own changes, not differe
 - **Outputs** (artifact `TenantChanges`, one folder named for the tenant, for example `Dev\`):
   - `Report.html`: the drift report (its list cannot be applied by `Apply-Approved`, the tenant in it is `dev-changes`).
   - `summary.json`: the tenant, both export names and run ids, and the counts of both directions.
-  - `Revert\`: previous = expected, the layout of a compare run (`Changes.ps1`, `Removals.ps1`, `Manual.json`, `drift.*`, `summary.json`, and for a tenant with a Writer app (Dev)
-    `ConfigurationData.psd1` and the compiled `MOF\Changes\localhost.mof` and `MOF\Removals\localhost.mof`).
+  - `Revert\`: previous = expected, the layout of a compare run (`Changes.ps1`, `Removals.ps1`, `Manual.json`, `drift.*`, `summary.json`). Not compiled: nothing in this pipeline reads a certificate.
   - `Promote\`: `Changes.ps1` / `Removals.ps1`, the other direction: the configuration that takes a tenant in the previous state to the latest. It is **not compiled**: a MOF holds the identity of the tenant it will be applied to.
   Changes and Removals stay separate so that removals (`Ensure = Absent`) are a deliberate second step.
-- **Revert.** Run `Apply-Dev` with `source` = `TenantChanges` and pick the Tenant changes run in Resources. It applies `Dev\Revert\` through the usual approval, Test before
-  Apply. It refuses a report of another tenant (the report's `summary.json` carries `Tenant`).
+- **Revert.** There is no pipeline that applies `Revert\` any more (`Apply-Dev` was retired). Take the change you want back from the report, or make a Compare run in the direction you want, approve the items and use `Apply-Approved`.
 - **Nothing changed** is a green run that says `No changes`.
 - **Refusals, each with its reason:** a name that does not exist, a run that did not succeed, a run of another pipeline, an export whose artifact retention deleted, an
   "after" that is not newer than the "before", no earlier successful export (take a fresh export first), an export made with another Microsoft365DSC version, and a run name with
   characters other than letters, digits, space, dot, hyphen and round brackets.
 - **Prerequisite:** the project's build service identity needs **View builds** on the export pipelines (the same identity that creates the retention leases).
 - **Setting up:** no pipeline ids are needed; the pipeline finds the two export pipelines by name at run time. Create the pipeline
-  from `Tenant-Changes.yaml`, named as `TenantChangesPipeline` (default `M365DSC - Tenant changes`), and generate again so `Apply-Dev.yaml` can find it.
+  from `Tenant-Changes.yaml`, named as `TenantChangesPipeline` (default `M365DSC - Tenant changes`).
 - **Prod** is not offered yet: it has no config file or export pipeline. Adding it is one more value of `tenant` and one more entry of the tenant map in `Tenant-Changes.yaml.template`.
 
 ## Bumping the DSC pins
@@ -170,13 +161,13 @@ the environment and the pipeline names before any script runs, so those are toke
 The templates are not YAML as far as Azure DevOps is concerned, so they never show up when you pick an existing pipeline file; only the generated
 `*.yaml` do.
 1. Copy `pipelines\pipeline.settings.example.psd1` to `pipelines\pipeline.settings.psd1` (git-ignored) and fill in the pool (and optionally `PreProdPool` and `ProdPool`, which default to `Pool`; the export pipelines use their own tenant's pool, Compare and Tenant changes the pool of the To tenant or the tenant) and one service connection per tenant (`DevServiceConnection`, used by Export Dev, Compare and Apply, and `PreProdServiceConnection`, used by Export PreProd). An old single `ServiceConnection` line still works as the default for both.
-2. Run `pwsh -NoProfile -File pipelines\scripts\New-PipelineYaml.ps1`. It writes `Export-Dev.yaml`, `Export-PreProd.yaml` (and `Export-Prod.yaml` when Prod is set up), `Compare-PreProd-to-Dev.yaml`
-   and `Apply-Dev.yaml` next to the templates, each with a header line saying it is generated. It stops on a missing value, an example value left in,
+2. Run `pwsh -NoProfile -File pipelines\scripts\New-PipelineYaml.ps1`. It writes `Export-Dev.yaml`, `Export-PreProd.yaml` (and `Export-Prod.yaml` when Prod is set up), `Compare-PreProd-to-Dev.yaml`,
+   `Tenant-Changes.yaml`, `Apply-Approved.yaml` and its job template `Apply-Approved-Job.yaml` next to the templates, each with a header line saying it is generated. It stops on a missing value, an example value left in,
    or a token it does not know, and it never deletes anything. Old tenant keys in the settings file are ignored with a warning.
 3. Create the four pipelines in Azure DevOps from those `*.yaml` files, named as in the settings file (the `resources:` blocks look them up by name),
    and create the `m365-dev` environment with an approval check.
 
-**Workload picker.** The export pipelines, Tenant-Changes and Compare have one picker: `Full` (every workload whose `Default` is true in `src\PolicyEngine\Data\Workloads.psd1`, which leaves out Security and Compliance) or one workload by prefix (AAD, Intune, EXO, Teams, SC). The values are generated from that list by `New-PipelineYaml.ps1`; the choice reaches the script as the `PE_WORKLOAD` environment variable, never spliced into the script text, and `Resolve-WorkloadChoice.ps1` turns it into the list the export takes. Compare has no checkboxes any more: the picker alone decides which workloads count as complete (Full: every default workload; one workload: just that one). After a change to the workload list, run the generator again and commit the regenerated `*.yaml`. `Apply-Dev.yaml` keeps its `workloads` text parameter.
+**Workload picker.** The export pipelines, Tenant-Changes and Compare have one picker: `Full` (every workload whose `Default` is true in `src\PolicyEngine\Data\Workloads.psd1`, which leaves out Security and Compliance) or one workload by prefix (AAD, Intune, EXO, Teams, SC). The values are generated from that list by `New-PipelineYaml.ps1`; the choice reaches the script as the `PE_WORKLOAD` environment variable, never spliced into the script text, and `Resolve-WorkloadChoice.ps1` turns it into the list the export takes. Compare has no checkboxes any more: the picker alone decides which workloads count as complete (Full: every default workload; one workload: just that one). After a change to the workload list, run the generator again and commit the regenerated `*.yaml`.
 
 ## Where the project sits in the ADO repo
 The project can live in a folder of a repo that holds other things (for example `M365dscGUI\`, with `pipelines\`, `src\`, `tools\` and the rest

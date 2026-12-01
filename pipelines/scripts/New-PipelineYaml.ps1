@@ -150,8 +150,6 @@ function Get-ApplyJobCall
 $expansions = [ordered]@{
     # The tenants a picker offers; Prod only when it is set up. The service connection of a Prod target (an elseif between Dev and the default).
     '__TENANT_CHOICES__'               = @('- Dev', '- PreProd') + @($(if ($prodEnabled) { '- Prod' }))
-    '__PROD_CONNECTION_BRANCH__'       = @($(if ($prodEnabled) { "`${{ elseif eq(parameters.tenant, 'Prod') }}:"; "  azureSubscription: '$($values['ProdServiceConnection'])'" }))
-    '__PROD_CONNECTION_BRANCH_TO__'    = @($(if ($prodEnabled) { "`${{ elseif eq(parameters.to, 'Prod') }}:"; "  azureSubscription: '$($values['ProdServiceConnection'])'" }))
     # The values of the workload picker of the export, Tenant-Changes and Compare pipelines: Full (the default workloads) and each workload by prefix.
     # The pool of the tenant a run is for (To in Compare, tenant in Tenant changes): Dev uses Pool; Prod only when it is set up.
     # The pool of the tenant a run is for, as a pipeline variable named poolName (Compare: the To tenant; Tenant changes: the tenant).

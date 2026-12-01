@@ -1,9 +1,10 @@
 <#
 .SYNOPSIS
-    Compares the PreProd export with the Dev export and builds the drift report, configurations and MOF files. The whole compare step.
+    Compares two tenants' exports and builds the drift report and the configuration text. The whole compare step.
 .DESCRIPTION
-    Dev's identifiers come from pipelines\config\Dev.psd1; the Writer certificate's thumbprint is read from Key Vault (nothing is imported)
-    and compiled into the MOFs. The comparison itself is tools\Invoke-PEPipelineCompare.ps1. Run it from an AzurePowerShell task.
+    Read-only: it reads two export folders and writes files. It reads no certificate, signs in to nothing and compiles nothing (the approved
+    apply builds the MOF files itself, with the target's Writer certificate). The target's TenantDomain comes from pipelines\config\<Tenant>.psd1.
+    The comparison itself is tools\Invoke-PEPipelineCompare.ps1.
 #>
 param
 (
@@ -15,9 +16,6 @@ param
 
     [Parameter(Mandatory)]
     [string]$OutputPath,
-
-    [ValidateSet('Combined', 'PerWorkload')]
-    [string]$MofLayout = 'Combined',
 
     # Workloads whose exports are complete, comma separated, for example AAD,Intune,EXO,Teams.
     # Not given: what -Workload means (Full: every default workload of Data\Workloads.psd1; one workload: just that one).
@@ -33,8 +31,7 @@ param
     [ValidatePattern('\A[\w .#()-]{0,100}\z')]
     [string]$DevRun = '',
 
-    # The two tenants compared: the target is brought in line with the source. Any pair builds MOF files and an approvable report, using the
-    # target's Writer app.
+    # The two tenants compared: the target is brought in line with the source. Any pair gives an approvable report.
     [ValidateSet('Dev', 'PreProd', 'Prod')]
     [string]$SourceTenant = 'PreProd',
 
@@ -46,16 +43,15 @@ param
     [ValidatePattern('\A[A-Za-z0-9]{1,20}\z')]
     [string]$Workload = 'Full',
 
-    # Test hooks (refused unless PE_TEST_HOOKS is 1, which the pipeline never sets): the config folder and the scripts that touch tenants.
+    # Test hooks (refused unless PE_TEST_HOOKS is 1, which the pipeline never sets): the config folder and the tools.
     [string]$ConfigPath = (Join-Path $PSScriptRoot '..\config'),
-    [string]$ConnectScript = (Join-Path $PSScriptRoot 'Connect-PipelineTenant.ps1'),
     [string]$CompareTool = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\Invoke-PEPipelineCompare.ps1'),
     [string]$ReportTool = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\New-PEDriftReport.ps1')
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$usedHooks = @('ConfigPath', 'ConnectScript', 'CompareTool', 'ReportTool' | Where-Object { $PSBoundParameters.ContainsKey($_) })
+$usedHooks = @('ConfigPath', 'CompareTool', 'ReportTool' | Where-Object { $PSBoundParameters.ContainsKey($_) })
 if ($usedHooks.Count -gt 0 -and $env:PE_TEST_HOOKS -ne '1')
 {
     throw "The parameter(s) $($usedHooks -join ', ') are test hooks and are only accepted when PE_TEST_HOOKS is 1. Nothing was done."
@@ -72,17 +68,13 @@ if (-not $PSBoundParameters.ContainsKey('CompleteWorkloads'))
     $CompleteWorkloads = & (Join-Path $PSScriptRoot 'Resolve-WorkloadChoice.ps1') -Choice $Workload
 }
 
-# Any pair of tenants: the target is whichever tenant is chosen as To, brought in line with From. The target's Writer app (its config file and
-# Key Vault certificate) is what the generated configuration is compiled with; the approval gate of the tenant is an Azure DevOps environment.
-$target = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain, WriterAppId -ConfigPath $ConfigPath
-# The Exchange organization name is the tenant's onmicrosoft.com domain unless the config file says otherwise.
-$organizationName = if ($target.OrganizationName -and $target.OrganizationName -notmatch 'CHANGE-ME') { $target.OrganizationName } else { $target.TenantDomain }
-$thumbprint = & $ConnectScript -Environment $TargetTenant -Role Writer -ThumbprintOnly
+# Any pair of tenants: the target is whichever tenant is chosen as To, brought in line with From. Only its domain is needed: the comparison
+# reads the two exports and signs in to nothing.
+$target = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain -ConfigPath $ConfigPath
 
 & $CompareTool `
     -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-    -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -MofLayout $MofLayout `
-    -Compile -ApplicationId $target.WriterAppId -CertificateThumbprint $thumbprint -OrganizationName $organizationName
+    -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads
 
 $summaryPath = Join-Path $OutputPath 'summary.json'
 $summary = Get-Content $summaryPath -Raw | ConvertFrom-Json

@@ -5,8 +5,8 @@ pr: none
 
 # What changed in ONE tenant between two of its own exports. Queue it by hand: choose the tenant; leave the versions as latest and previous for the latest
 # export of the chosen workload (Full by default) against the successful one before it, or type a name such as v7 (or a run id for an old run) to compare other exports.
-# Outputs (artifact TenantChanges): <Tenant>\Report.html, the revert configuration (<Tenant>\Revert\, compiled for a tenant with a Writer app) and
-# the promote configuration (<Tenant>\Promote\). Apply-Dev can apply the revert; nothing here writes to a tenant.
+# Outputs (artifact TenantChanges): <Tenant>\Report.html, the revert configuration text (<Tenant>\Revert\, not compiled) and
+# the promote configuration (<Tenant>\Promote\). nothing here writes to a tenant or reads a certificate.
 parameters:
   - name: tenant
     displayName: Tenant to look at
@@ -89,24 +89,13 @@ jobs:
           & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Install-PipelineDependencies.ps1'
         displayName: Install PowerShell modules
 
-      # The service connection is chosen when the YAML is compiled: Dev needs Key Vault for its Writer certificate's thumbprint.
-      - task: AzurePowerShell@5
+      - pwsh: |
+          & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineTenantChanges.ps1' `
+              -Tenant $env:PE_TENANT -Workload $env:PE_WORKLOAD `
+              -PreviousExportPath '$(Pipeline.Workspace)/previous' -LatestExportPath '$(Pipeline.Workspace)/latest' `
+              -OutputPath '$(Build.ArtifactStagingDirectory)/changes' `
+              -PreviousRun $env:PE_PREVIOUS_RUN -LatestRun $env:PE_LATEST_RUN -PreviousName $env:PE_PREVIOUS_NAME -LatestName $env:PE_LATEST_NAME
         displayName: Compare the two exports
-        inputs:
-          ${{ if eq(parameters.tenant, 'Dev') }}:
-            azureSubscription: '__DEV_SERVICE_CONNECTION__'
-          __PROD_CONNECTION_BRANCH__
-          ${{ else }}:
-            azureSubscription: '__PREPROD_SERVICE_CONNECTION__'
-          __AZ_POWERSHELL_VERSION__
-          pwsh: true
-          ScriptType: InlineScript
-          Inline: |
-            & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineTenantChanges.ps1' `
-                -Tenant $env:PE_TENANT -Workload $env:PE_WORKLOAD `
-                -PreviousExportPath '$(Pipeline.Workspace)/previous' -LatestExportPath '$(Pipeline.Workspace)/latest' `
-                -OutputPath '$(Build.ArtifactStagingDirectory)/changes' `
-                -PreviousRun $env:PE_PREVIOUS_RUN -LatestRun $env:PE_LATEST_RUN -PreviousName $env:PE_PREVIOUS_NAME -LatestName $env:PE_LATEST_NAME
         env:
           PE_TENANT: ${{ parameters.tenant }}
           PE_WORKLOAD: ${{ parameters.workload }}

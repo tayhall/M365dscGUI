@@ -164,9 +164,9 @@ Describe 'the Tenant-Changes pipeline and the readable export run names' {
         $text | Should -Match 'SYSTEM_ACCESSTOKEN: \$\(System\.AccessToken\)'
     }
 
-    It 'uses the tenant''s own service connection, chosen when the YAML is compiled' {
-        $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Tenant-Changes.yaml') -Raw
-        $text | Should -Match "(?s)\`$\{\{ if eq\(parameters\.tenant, 'Dev'\) \}\}:\s+azureSubscription: 'sc-dev'\s+\`$\{\{ else \}\}:\s+azureSubscription: 'sc-preprod'"
+    It 'is read-only: no service connection, no Azure task, no certificate' {
+        $text = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod' })) 'Tenant-Changes.yaml') -Raw
+        $text | Should -Not -Match 'azureSubscription|AzurePowerShell|Writer|Connect-PipelineTenant'
     }
 
     It 'names the export runs <Tenant>-<Workload>-v<counter>, so each workload has its own series and counter' {
@@ -213,7 +213,7 @@ Describe 'the workload picker of the export, Tenant-changes and Compare pipeline
         }
         $c = Get-Gen $out 'Compare-PreProd-to-Dev.yaml'
         $c | Should -Not -Match 'completeWorkloads|PE_COMPLETE_WORKLOADS|-CompleteWorkloads'
-        $c | Should -Match '(?m)^  - name: mofLayout'
+        $c | Should -Not -Match '(?m)^  - name: mofLayout'
         $c | Should -Match 'PE_FROM_RUN'
     }
 
@@ -341,9 +341,8 @@ Describe 'the Compare pipeline with a From and a To picker' {
         $script:C | Should -Match "(?s)eq\(parameters\.from, parameters\.to\).*?Tenant changes.*?Resolve-ExportPipelineIds"
     }
 
-    It 'chooses the service connection by the target tenant, Prod only when set up' {
-        $script:C | Should -Match "(?s)eq\(parameters\.to, 'Dev'\) \}\}:\s+azureSubscription: 'sc-dev'\s+\`$\{\{ else \}\}:\s+azureSubscription: 'sc-preprod'"
-        $script:CProd | Should -Match "(?s)eq\(parameters\.to, 'Dev'\) \}\}:\s+azureSubscription: 'sc-dev'\s+\`$\{\{ elseif eq\(parameters\.to, 'Prod'\) \}\}:\s+azureSubscription: 'sc-prod'\s+\`$\{\{ else \}\}:"
+    It 'is read-only: no service connection, no Azure task, no certificate, no MOF layout' {
+        foreach ($t in $script:C, $script:CProd) { $t | Should -Not -Match 'azureSubscription|AzurePowerShell|Writer|Connect-PipelineTenant|mofLayout|MOF_LAYOUT' }
     }
 
     It 'passes the tenants and the run ids through the environment, not into the script text' {

@@ -40,12 +40,11 @@ parameters:
       - Combined
       - PerWorkload
 
-# The pool is the To tenant's (needs pwsh 7.6+ and local admin).
-pool:
-  __POOL_BRANCHES_TO__
-
 jobs:
   - job: CompareAndBuild
+    # The pool is chosen from the tenant (needs pwsh 7.6+ and local admin). It is set on the job: a pipeline-level pool does not allow template expressions.
+    pool:
+      __POOL_BRANCHES_TO__
     steps:
       - checkout: self
 

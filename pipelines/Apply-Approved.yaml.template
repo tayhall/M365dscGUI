@@ -37,13 +37,12 @@ parameters:
     type: number
     default: 7
 
-# The target's pool (needs pwsh 7.6+ and local admin).
-pool:
-  __POOL_BRANCHES_TARGET__
-
 jobs:
   # An approval and check on the target's environment is the gate before anything is written.
   - deployment: ApprovedApply
+    # The pool is chosen from the tenant (needs pwsh 7.6+ and local admin). It is set on the job: a pipeline-level pool does not allow template expressions.
+    pool:
+      __POOL_BRANCHES_TARGET__
     environment:
       __ENVIRONMENT_BRANCHES_TARGET__
     strategy:

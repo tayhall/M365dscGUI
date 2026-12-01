@@ -397,3 +397,15 @@ Describe 'the approved apply for any target tenant' {
         $text | Should -Not -Match '-Slug dev'
     }
 }
+
+Describe 'template expressions are only where Azure DevOps allows them' {
+    It 'no pipeline-level pool holds a template expression (they are set on the job)' {
+        $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod' })
+        foreach ($name in 'Compare-PreProd-to-Dev.yaml', 'Tenant-Changes.yaml', 'Apply-Approved.yaml')
+        {
+            $text = Get-Content (Join-Path $out $name) -Raw
+            $text | Should -Not -Match '(?m)^pool:\s*\r?\n\s+\$\{\{'
+            $text | Should -Match '(?m)^    pool:\s*\r?\n\s+\$\{\{ if eq\(parameters\.'
+        }
+    }
+}

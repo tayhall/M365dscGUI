@@ -351,3 +351,23 @@ Describe 'the Compare pipeline with a From and a To picker' {
         $script:C | Should -Match "(?m)^name: 'Compare \$\{\{ parameters\.from \}\} to \$\{\{ parameters\.to \}\}"
     }
 }
+
+Describe 'New-PipelineYaml.ps1 per-tenant pools' {
+    It 'without PreProdPool and ProdPool every pipeline uses Pool' {
+        $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod' })
+        foreach ($f in 'Export-PreProd.yaml', 'Export-Prod.yaml', 'Export-Dev.yaml') { (Get-Content (Join-Path $out $f) -Raw) | Should -Match "(?m)^pool:\s+name: 'Agents'" }
+    }
+    It 'PreProdPool and ProdPool go to their export pipelines, and to Compare by the To tenant and Tenant changes by the tenant' {
+        $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod'; PreProdPool = 'PreAgents'; ProdPool = 'ProdAgents' })
+        (Get-Content (Join-Path $out 'Export-PreProd.yaml') -Raw) | Should -Match "(?m)^pool:\s+name: 'PreAgents'"
+        (Get-Content (Join-Path $out 'Export-Prod.yaml') -Raw) | Should -Match "(?m)^pool:\s+name: 'ProdAgents'"
+        (Get-Content (Join-Path $out 'Export-Dev.yaml') -Raw) | Should -Match "(?m)^pool:\s+name: 'Agents'"
+        $compare = Get-Content (Join-Path $out 'Compare-PreProd-to-Dev.yaml') -Raw
+        $compare | Should -Match "(?s)pool:\s+\$\{\{ if eq\(parameters\.to, 'Dev'\) \}\}:\s+name: 'Agents'\s+\$\{\{ elseif eq\(parameters\.to, 'PreProd'\) \}\}:\s+name: 'PreAgents'\s+\$\{\{ elseif eq\(parameters\.to, 'Prod'\) \}\}:\s+name: 'ProdAgents'"
+        (Get-Content (Join-Path $out 'Tenant-Changes.yaml') -Raw) | Should -Match "(?s)pool:\s+\$\{\{ if eq\(parameters\.tenant, 'Dev'\) \}\}:.*?elseif eq\(parameters\.tenant, 'Prod'\) \}\}:\s+name: 'ProdAgents'"
+    }
+    It 'without Prod set up there is no Prod pool branch' {
+        $out = New-Yaml (New-Settings -Extra @{ PreProdPool = 'PreAgents' })
+        (Get-Content (Join-Path $out 'Compare-PreProd-to-Dev.yaml') -Raw) | Should -Not -Match "parameters\.to, 'Prod'"
+    }
+}

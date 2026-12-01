@@ -13,7 +13,7 @@ parameters:
       __WORKLOAD_CHOICES__
 
 pool:
-  name: '__POOL__'   # needs pwsh 7.6+ and local admin
+  name: '__PREPROD_POOL__'   # needs pwsh 7.6+ and local admin
 
 jobs:
   - job: ExportPreProd

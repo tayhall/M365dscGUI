@@ -23,6 +23,9 @@ $pipelines = (Resolve-Path (Join-Path $PSScriptRoot '..')).ProviderPath
 # Setting name -> token in the YAML.
 $tokens = [ordered]@{
     Pool                    = '__POOL__'
+    # Optional: a pool of its own for the PreProd / Prod tenant (left out, Pool is used).
+    PreProdPool             = '__PREPROD_POOL__'
+    ProdPool                = '__PROD_POOL__'
     DevServiceConnection    = '__DEV_SERVICE_CONNECTION__'
     PreProdServiceConnection = '__PREPROD_SERVICE_CONNECTION__'
     # Prod is optional: setting ProdServiceConnection turns it on (Export-Prod.yaml is written and Prod is offered in the pickers).
@@ -81,6 +84,8 @@ $problems = @()
 foreach ($name in $tokens.Keys)
 {
     if ($name -in 'ProdServiceConnection', 'ExportProdPipeline' -and -not $prodEnabled) { continue }
+    # The tenant pools fall back to Pool.
+    if ($name -in 'PreProdPool', 'ProdPool' -and -not ($settings.ContainsKey($name) -and -not [string]::IsNullOrWhiteSpace([string]$settings[$name]))) { $settings[$name] = [string]$settings['Pool'] }
     $value = if ($settings.ContainsKey($name)) { [string]$settings[$name] } else { [string]$defaults[$name] }
     if (-not $value) { $problems += "$name is missing"; continue }
     if ($value -match 'CHANGE-ME') { $problems += "$name still has the example value (CHANGE-ME)"; continue }
@@ -116,7 +121,10 @@ $expansions = [ordered]@{
     '__PROD_CONNECTION_BRANCH__'       = @($(if ($prodEnabled) { "`${{ elseif eq(parameters.tenant, 'Prod') }}:"; "  azureSubscription: '$($values['ProdServiceConnection'])'" }))
     '__PROD_CONNECTION_BRANCH_TO__'    = @($(if ($prodEnabled) { "`${{ elseif eq(parameters.to, 'Prod') }}:"; "  azureSubscription: '$($values['ProdServiceConnection'])'" }))
     # The values of the workload picker of the export, Tenant-Changes and Compare pipelines: Full (the default workloads) and each workload by prefix.
-    '__WORKLOAD_CHOICES__'             = @('- Full') + @($workloadList | ForEach-Object { "- $($_.Prefix)" })
+    # The pool of the tenant a run is for (To in Compare, tenant in Tenant changes): Dev uses Pool; Prod only when it is set up.
+    '__POOL_BRANCHES_TO__'             = @("`${{ if eq(parameters.to, 'Dev') }}:", "  name: '$($values['Pool'])'", "`${{ elseif eq(parameters.to, 'PreProd') }}:", "  name: '$($values['PreProdPool'])'") + @($(if ($prodEnabled) { "`${{ elseif eq(parameters.to, 'Prod') }}:"; "  name: '$($values['ProdPool'])'" }))
+    '__POOL_BRANCHES_TENANT__'         = @("`${{ if eq(parameters.tenant, 'Dev') }}:", "  name: '$($values['Pool'])'", "`${{ elseif eq(parameters.tenant, 'PreProd') }}:", "  name: '$($values['PreProdPool'])'") + @($(if ($prodEnabled) { "`${{ elseif eq(parameters.tenant, 'Prod') }}:"; "  name: '$($values['ProdPool'])'" }))
+    '__WORKLOAD_CHOICES__'             =@('- Full') + @($workloadList | ForEach-Object { "- $($_.Prefix)" })
     '__AZ_POWERSHELL_VERSION__'        = @($(if ($azVersion) { 'azurePowerShellVersion: OtherVersion'; "preferredAzurePowerShellVersion: '$azVersion'" } else { 'azurePowerShellVersion: LatestVersion' }))
 }
 

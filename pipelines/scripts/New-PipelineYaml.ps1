@@ -128,12 +128,24 @@ function Get-TenantBranch
     if ($prodEnabled) { $lines += @("`${{ elseif eq(parameters.$Parameter, 'Prod') }}:", "  ${Key}: '$Prod'") }
     $lines
 }
-function Get-TenantMap
+function Get-ApplyJobCall
 {
-    param ([string]$Dev, [string]$PreProd, [string]$Prod)
-    $lines = @("Dev: '$Dev'", "PreProd: '$PreProd'")
-    if ($prodEnabled) { $lines += "Prod: '$Prod'" }
-    $lines
+    $targets = @([pscustomobject]@{ Name = 'Dev'; Pool = $values['Pool']; Environment = $values['DevEnvironment'] },
+                 [pscustomobject]@{ Name = 'PreProd'; Pool = $values['PreProdPool']; Environment = $values['PreProdEnvironment'] })
+    if ($prodEnabled) { $targets += [pscustomobject]@{ Name = 'Prod'; Pool = $values['ProdPool']; Environment = $values['ProdEnvironment'] } }
+    foreach ($t in $targets)
+    {
+        "- `${{ if eq(parameters.target, '$($t.Name)') }}:"
+        '  - template: Apply-Approved-Job.yaml'
+        '    parameters:'
+        "      pool: '$($t.Pool)'"
+        "      environment: '$($t.Environment)'"
+        '      target: ${{ parameters.target }}'
+        '      approvalFile: ${{ parameters.approvalFile }}'
+        '      mode: ${{ parameters.mode }}'
+        '      includeRemovals: ${{ parameters.includeRemovals }}'
+        '      maxAgeDays: ${{ parameters.maxAgeDays }}'
+    }
 }
 $expansions = [ordered]@{
     # The tenants a picker offers; Prod only when it is set up. The service connection of a Prod target (an elseif between Dev and the default).
@@ -142,9 +154,12 @@ $expansions = [ordered]@{
     '__PROD_CONNECTION_BRANCH_TO__'    = @($(if ($prodEnabled) { "`${{ elseif eq(parameters.to, 'Prod') }}:"; "  azureSubscription: '$($values['ProdServiceConnection'])'" }))
     # The values of the workload picker of the export, Tenant-Changes and Compare pipelines: Full (the default workloads) and each workload by prefix.
     # The pool of the tenant a run is for (To in Compare, tenant in Tenant changes): Dev uses Pool; Prod only when it is set up.
-    # Object parameters looked up by the tenant (a pool and an environment do not accept conditional blocks in Azure DevOps).
-    '__POOL_MAP__'                     = @(Get-TenantMap $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
-    '__ENVIRONMENT_MAP__'              = @(Get-TenantMap $values['DevEnvironment'] $values['PreProdEnvironment'] $values['ProdEnvironment'])
+    # The pool of the tenant a run is for, as a pipeline variable named poolName (Compare: the To tenant; Tenant changes: the tenant).
+    '__POOL_VARIABLE_TO__'             = @(Get-TenantBranch 'to' 'poolName' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
+    '__POOL_VARIABLE_TENANT__'         = @(Get-TenantBranch 'tenant' 'poolName' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
+    # The approved apply: one job-template call per target, the pool and the approval environment as literals (never run-time parameters, so the
+    # environment that carries the approval cannot be changed by whoever queues the run).
+    '__APPLY_JOB_CALLS__'              = @(Get-ApplyJobCall)
     '__CONNECTION_BRANCHES_TARGET__'   = @(Get-TenantBranch 'target' 'azureSubscription' $values['DevServiceConnection'] $values['PreProdServiceConnection'] $values['ProdServiceConnection'])
     '__WORKLOAD_CHOICES__'             =@('- Full') + @($workloadList | ForEach-Object { "- $($_.Prefix)" })
     '__AZ_POWERSHELL_VERSION__'        = @($(if ($azVersion) { 'azurePowerShellVersion: OtherVersion'; "preferredAzurePowerShellVersion: '$azVersion'" } else { 'azurePowerShellVersion: LatestVersion' }))

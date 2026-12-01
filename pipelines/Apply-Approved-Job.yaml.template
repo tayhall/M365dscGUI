@@ -1,0 +1,116 @@
+# The job of Apply-Approved.yaml (one tenant's copy of it). The pool and the approval environment arrive as literals written by the generator in the
+# calling file, not as run-time parameters: a person queuing the run cannot point a Prod apply at another environment and skip its approval.
+parameters:
+  - name: pool
+    type: string
+  - name: environment
+    type: string
+  - name: target
+    type: string
+  - name: approvalFile
+    type: string
+  - name: mode
+    type: string
+  - name: includeRemovals
+    type: boolean
+  - name: maxAgeDays
+    type: number
+
+jobs:
+  # An approval and check on the target's environment is the gate before anything is written.
+  - deployment: ApprovedApply
+    # The pool (needs pwsh 7.6+ and local admin) and the environment are the literals the calling file passed for this target.
+    pool:
+      name: ${{ parameters.pool }}
+    environment:
+      name: ${{ parameters.environment }}
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - checkout: self
+
+            # Default branch, a path inside approvals/, the format rules, and that the list is for the target; sets SOURCE_TENANT, TARGET_TENANT,
+            # SOURCE_RUN, TARGET_RUN, SOURCE_ARTIFACT and TARGET_ARTIFACT (the two export runs the list names, and whose they are).
+            - pwsh: |
+                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Read-ApprovedList.ps1' `
+                    -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) -TargetTenant $env:PE_TARGET -DefaultBranch '__DEFAULT_BRANCH__'
+              displayName: Check the approved list and find its export runs
+              env:
+                PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
+                PE_TARGET: ${{ parameters.target }}
+
+            # The export pipelines are found by name, so no pipeline id has to be in the settings; sets SOURCE_EXPORT_ID and TARGET_EXPORT_ID.
+            - pwsh: |
+                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-ExportPipelineIds.ps1' `
+                    -PreProdName '__EXPORT_PREPROD_PIPELINE__' -DevName '__EXPORT_DEV_PIPELINE__' __PROD_LOOKUP_ARGS__ `
+                    -Require "$env:PE_SOURCE,$env:PE_TARGET" -SourceTenant $env:PE_SOURCE -TargetTenant $env:PE_TARGET
+              displayName: Find the export pipelines
+              env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                PE_SOURCE: $(SOURCE_TENANT)
+                PE_TARGET: $(TARGET_TENANT)
+
+            # The very exports the list was reviewed against, by run id (the list pins them by hash too).
+            - task: DownloadPipelineArtifact@2
+              displayName: Download the source export the list names
+              inputs:
+                buildType: 'specific'
+                project: '$(System.TeamProjectId)'
+                definition: '$(SOURCE_EXPORT_ID)'
+                buildVersionToDownload: 'specific'
+                pipelineId: '$(SOURCE_RUN)'
+                artifactName: '$(SOURCE_ARTIFACT)'
+                targetPath: '$(Pipeline.Workspace)/sourceExport'
+            - task: DownloadPipelineArtifact@2
+              displayName: Download the target export the list names
+              inputs:
+                buildType: 'specific'
+                project: '$(System.TeamProjectId)'
+                definition: '$(TARGET_EXPORT_ID)'
+                buildVersionToDownload: 'specific'
+                pipelineId: '$(TARGET_RUN)'
+                artifactName: '$(TARGET_ARTIFACT)'
+                targetPath: '$(Pipeline.Workspace)/targetExport'
+
+            # Keep both runs so the same list can be applied again later (a warning, not a failure, if this is not allowed).
+            - pwsh: |
+                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/New-ExportRetentionLease.ps1' `
+                    -SourceRun '$(SOURCE_RUN)' -TargetRun '$(TARGET_RUN)' -SourceDefinitionId '$(SOURCE_EXPORT_ID)' -TargetDefinitionId '$(TARGET_EXPORT_ID)'
+              displayName: Keep the two export runs
+              condition: eq('${{ parameters.mode }}', 'Apply')
+              env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+            - pwsh: |
+                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Install-PipelineDependencies.ps1'
+              displayName: Install PowerShell modules
+
+            - task: AzurePowerShell@5
+              displayName: '${{ parameters.mode }} the approved items on ${{ parameters.target }}'
+              inputs:
+                __CONNECTION_BRANCHES_TARGET__
+                __AZ_POWERSHELL_VERSION__
+                pwsh: true
+                ScriptType: InlineScript
+                Inline: |
+                  & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineApprovedApply.ps1' `
+                      -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) `
+                      -TargetTenant '${{ parameters.target }}' -SourceTenant '$(SOURCE_TENANT)' `
+                      -SourceExportPath '$(Pipeline.Workspace)/sourceExport' -TargetExportPath '$(Pipeline.Workspace)/targetExport' `
+                      -OutputPath '$(Build.ArtifactStagingDirectory)/apply' `
+                      -Mode '${{ parameters.mode }}' -IncludeRemovals '${{ parameters.includeRemovals }}' -MaxAgeDays ${{ parameters.maxAgeDays }} `
+                      -DefaultBranch '__DEFAULT_BRANCH__'
+              env:
+                PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
+
+            # What happened to every approved item (result.json), also when the step failed.
+            - publish: $(Build.ArtifactStagingDirectory)/apply
+              artifact: ApprovedApplyReport
+              displayName: Publish the result
+              condition: succeededOrFailed()
+
+            - pwsh: |
+                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Disconnect-PipelineTenant.ps1' -Slug '${{ lower(parameters.target) }}' -Role Writer
+              displayName: Remove the certificate from the agent (always runs)
+              condition: always()

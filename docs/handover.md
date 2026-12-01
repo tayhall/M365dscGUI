@@ -518,3 +518,5 @@ One Compare pipeline with From and To pickers over Dev, PreProd and Prod; design
 - `Apply-Approved.yaml` has a `target` parameter; pool, service connection and approval environment are chosen from it at compile time (`New-PipelineYaml.ps1`, settings `PreProdPool`, `ProdPool`, `PreProdEnvironment`, `ProdEnvironment`). `Read-ApprovedList.ps1 -TargetTenant` refuses a list for another tenant; the export pipelines and artifacts come from the list's tenants.
 - Deliberate gap: `Apply-Dev` (the MOF path) and Tenant changes' revert are still Dev-only. Blueprint as a source or target is not built.
 - Not yet run in Azure DevOps. First runs: Compare Prod to Dev and PreProd to Dev, approve a few items, `Apply-Approved` target Dev in Test mode.
+
+- Pool and approval environment are never run-time parameters (a person queuing a run could change them and skip the Prod approval). Apply-Approved calls the job template `Apply-Approved-Job.yaml` once per target with the pool and environment as literals; Compare and Tenant changes set the pool through a compile-time `variables: poolName` block. Azure DevOps refuses `${{ if }}` blocks inside `pool:` itself. Not yet run in ADO.

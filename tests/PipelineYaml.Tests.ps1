@@ -12,6 +12,12 @@ BeforeAll {
         Set-Content $path -Value (@('@{') + $lines + @('}'))
         $path
     }
+    # The apply pipeline is a root file and a job template; its steps are in the template.
+    function Get-ApplyText
+    {
+        param ([string]$Out)
+        (Get-Content (Join-Path $Out 'Apply-Approved.yaml') -Raw) + "`n" + (Get-Content (Join-Path $Out 'Apply-Approved-Job.yaml') -Raw)
+    }
     function New-Yaml
     {
         param ([string]$Settings)
@@ -30,24 +36,24 @@ Describe 'pipelines\scripts\New-PipelineYaml.ps1 and the approved-apply pipeline
     }
 
     It 'finds the two export pipelines by name at run time, and puts the default branch and the Dev service connection into the approved apply' {
-        $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
+        $text = Get-ApplyText (New-Yaml (New-Settings))
         $text | Should -Match "(?s)Resolve-ExportPipelineIds\.ps1.*?-PreProdName 'M365DSC - Export PreProd tenant' -DevName 'M365DSC - Export Dev tenant'"
         $text | Should -Match "definition: '\$\(SOURCE_EXPORT_ID\)'"
         $text | Should -Match "definition: '\$\(TARGET_EXPORT_ID\)'"
         $text | Should -Match "-DefaultBranch 'main'"
         $text | Should -Match "azureSubscription: 'sc-dev'"
-        (New-Yaml (New-Settings -Extra @{ DefaultBranch = 'release' }) | ForEach-Object { Get-Content (Join-Path $_ 'Apply-Approved.yaml') -Raw }) | Should -Match "-DefaultBranch 'release'"
+        (New-Yaml (New-Settings -Extra @{ DefaultBranch = 'release' }) | ForEach-Object { Get-ApplyText $_ }) | Should -Match "-DefaultBranch 'release'"
     }
 
     It 'prefills approvalFile with approvals/approved.json, editable, as a path that starts at the approvals folder' {
-        $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
+        $text = Get-ApplyText (New-Yaml (New-Settings))
         $text | Should -Match "(?s)- name: approvalFile\s+displayName: [^\r\n]+\s+type: string\s+default: 'approvals/approved\.json'"
         # the path is joined to the project folder by the script, so the default must not repeat the project folder name
         $text | Should -Not -Match "default: '[^']*M365dscGUI/approvals"
     }
 
     It 'downloads the two export runs the list names, by run id' {
-        $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
+        $text = Get-ApplyText (New-Yaml (New-Settings))
         ([regex]::Matches($text, 'task: DownloadPipelineArtifact@2')).Count | Should -Be 2
         $text | Should -Match "pipelineId: '\`$\(SOURCE_RUN\)'"
         $text | Should -Match "pipelineId: '\`$\(TARGET_RUN\)'"
@@ -57,16 +63,16 @@ Describe 'pipelines\scripts\New-PipelineYaml.ps1 and the approved-apply pipeline
     }
 
     It 'checks the list before anything is downloaded and keeps the free-form path out of the script text' {
-        $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
+        $text = Get-ApplyText (New-Yaml (New-Settings))
         $text.IndexOf('Read-ApprovedList.ps1') | Should -BeLessThan $text.IndexOf('DownloadPipelineArtifact@2')
         $text | Should -Match 'PE_APPROVAL_FILE: \$\{\{ parameters.approvalFile \}\}'
         $text | Should -Not -Match "-ListPath '\$\{\{ parameters.approvalFile \}\}'"
     }
 
     It 'is gated by the environment approval, tests by default, and always removes the certificate' {
-        $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
-        $text | Should -Match "(?s)environment:\s+name: \$\{\{ parameters\.environments\[parameters\.target\] \}\}"
-        $text | Should -Match "(?s)Dev: 'm365-dev'"
+        $text = Get-ApplyText (New-Yaml (New-Settings))
+        $text | Should -Match "(?s)environment:\s+name: \$\{\{ parameters\.environment \}\}"
+        $text | Should -Match "(?s)environment: 'm365-dev'"
         $text | Should -Match '(?s)name: mode.*?default: Test'
         $text | Should -Match '(?s)Disconnect-PipelineTenant\.ps1.*?condition: always\(\)'
         $text | Should -Match 'ApprovedApplyReport'
@@ -78,12 +84,12 @@ Describe 'pipelines\scripts\New-PipelineYaml.ps1 and the approved-apply pipeline
         $out2 = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-yaml-out-' + [guid]::NewGuid().ToString('N'))
         $warnings = & $script:Generator -SettingsPath (New-Settings -Extra @{ ExportDevPipelineId = '22'; ExportPreProdPipelineId = '21' }) -OutputPath $out2 6>&1 3>&1 | ForEach-Object { "$_" }
         ($warnings -join "`n") | Should -Match 'ExportDevPipelineId'
-        (Get-Content (Join-Path $out2 'Apply-Approved.yaml') -Raw) | Should -Not -Match "definition: '2[12]'"
+        (Get-ApplyText $out2) | Should -Not -Match "definition: '2[12]'"
     }
 
     It 'parses as YAML with the cleanup step last, when a YAML module is available' -Skip:(-not (Get-Module -ListAvailable powershell-yaml)) {
         Import-Module powershell-yaml
-        $doc = ConvertFrom-Yaml (Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw)
+        $doc = ConvertFrom-Yaml (Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved-Job.yaml') -Raw)
         $steps = @($doc.jobs[0].strategy.runOnce.deploy.steps)
         $steps[-1].condition | Should -Not -BeNullOrEmpty
     }
@@ -108,7 +114,7 @@ Describe 'the bump-pins pipeline' {
 
 Describe 'the retention step of the approved apply' {
     It 'only runs when applying, so repeated Test runs do not pile up leases' {
-        $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
+        $text = Get-ApplyText (New-Yaml (New-Settings))
         $text | Should -Match "(?s)displayName: Keep the two export runs.*?condition: eq\('\$\{\{ parameters.mode \}\}', 'Apply'\)"
     }
 }
@@ -364,9 +370,9 @@ Describe 'New-PipelineYaml.ps1 per-tenant pools' {
         (Get-Content (Join-Path $out 'Export-Prod.yaml') -Raw) | Should -Match "(?m)^pool:\s+name: 'ProdAgents'"
         (Get-Content (Join-Path $out 'Export-Dev.yaml') -Raw) | Should -Match "(?m)^pool:\s+name: 'Agents'"
         $compare = Get-Content (Join-Path $out 'Compare-PreProd-to-Dev.yaml') -Raw
-        $compare | Should -Match "(?s)pool:\s+name: \$\{\{ parameters\.pools\[parameters\.to\] \}\}"
-        $compare | Should -Match "(?s)name: pools.*?Dev: 'Agents'\s+PreProd: 'PreAgents'\s+Prod: 'ProdAgents'"
-        (Get-Content (Join-Path $out 'Tenant-Changes.yaml') -Raw) | Should -Match "(?s)Prod: 'ProdAgents'.*?pool:\s+name: \$\{\{ parameters\.pools\[parameters\.tenant\] \}\}"
+        $compare | Should -Match "(?s)variables:\s+\$\{\{ if eq\(parameters\.to, 'Dev'\) \}\}:\s+poolName: 'Agents'\s+\$\{\{ elseif eq\(parameters\.to, 'PreProd'\) \}\}:\s+poolName: 'PreAgents'\s+\$\{\{ elseif eq\(parameters\.to, 'Prod'\) \}\}:\s+poolName: 'ProdAgents'"
+        $compare | Should -Match "(?s)pool:\s+name: \$\{\{ variables\.poolName \}\}"
+        (Get-Content (Join-Path $out 'Tenant-Changes.yaml') -Raw) | Should -Match "(?s)parameters\.tenant, 'Prod'\) \}\}:\s+poolName: 'ProdAgents'.*?pool:\s+name: \$\{\{ variables\.poolName \}\}"
     }
     It 'without Prod set up there is no Prod pool branch' {
         $out = New-Yaml (New-Settings -Extra @{ PreProdPool = 'PreAgents' })
@@ -377,23 +383,25 @@ Describe 'New-PipelineYaml.ps1 per-tenant pools' {
 Describe 'the approved apply for any target tenant' {
     It 'has a target parameter and takes its service connection, pool and approval environment from it' {
         $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod'; PreProdPool = 'PreAgents'; ProdPool = 'ProdAgents'; PreProdEnvironment = 'env-pre'; ProdEnvironment = 'env-prod' })
-        $text = Get-Content (Join-Path $out 'Apply-Approved.yaml') -Raw
+        $text = Get-ApplyText $out
         $text | Should -Match "(?s)- name: target.*?default: Dev.*?- Dev\s+- PreProd\s+- Prod"
-        $text | Should -Match "(?s)name: environments.*?Dev: 'm365-dev'\s+PreProd: 'env-pre'\s+Prod: 'env-prod'"
-        $text | Should -Match "(?s)name: pools.*?Dev: 'Agents'\s+PreProd: 'PreAgents'\s+Prod: 'ProdAgents'"
-        $text | Should -Match "(?s)pool:\s+name: \$\{\{ parameters\.pools\[parameters\.target\] \}\}"
+        $text | Should -Match "(?s)eq\(parameters\.target, 'Dev'\) \}\}:.*?pool: 'Agents'\s+environment: 'm365-dev'"
+        $text | Should -Match "(?s)eq\(parameters\.target, 'PreProd'\) \}\}:.*?pool: 'PreAgents'\s+environment: 'env-pre'"
+        $text | Should -Match "(?s)eq\(parameters\.target, 'Prod'\) \}\}:.*?pool: 'ProdAgents'\s+environment: 'env-prod'"
+        # the pool and the approval environment are never run-time parameters (a person queuing the run could change them)
+        $text | Should -Not -Match '(?m)^  - name: (pools|environments)'
         $text | Should -Match "(?s)inputs:\s+\$\{\{ if eq\(parameters\.target, 'Dev'\) \}\}:\s+azureSubscription: 'sc-dev'\s+\$\{\{ elseif eq\(parameters\.target, 'PreProd'\) \}\}:\s+azureSubscription: 'sc-preprod'\s+\$\{\{ elseif eq\(parameters\.target, 'Prod'\) \}\}:\s+azureSubscription: 'sc-prod'"
     }
 
     It 'without Prod set up the target offers only Dev and PreProd, with the environments defaulting to m365-preprod' {
-        $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
+        $text = Get-ApplyText (New-Yaml (New-Settings))
         $text | Should -Not -Match "parameters\.target, 'Prod'"
-        $text | Should -Match "PreProd: 'm365-preprod'"
+        $text | Should -Match "environment: 'm365-preprod'"
         $text | Should -Not -Match '__[A-Z][A-Z_]*__'
     }
 
     It 'passes the target and the list''s source to the script and removes the target''s certificate' {
-        $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved.yaml') -Raw
+        $text = Get-ApplyText (New-Yaml (New-Settings))
         $text | Should -Match "-TargetTenant '\$\{\{ parameters\.target \}\}' -SourceTenant '\$\(SOURCE_TENANT\)'"
         $text | Should -Match '(?s)Read-ApprovedList\.ps1.*?-TargetTenant \$env:PE_TARGET'
         $text | Should -Match "Disconnect-PipelineTenant\.ps1' -Slug '\$\{\{ lower\(parameters\.target\) \}\}'"
@@ -404,11 +412,11 @@ Describe 'the approved apply for any target tenant' {
 Describe 'template expressions are only where Azure DevOps allows them' {
     It 'no pipeline-level pool holds a template expression (they are set on the job)' {
         $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod' })
-        foreach ($name in 'Compare-PreProd-to-Dev.yaml', 'Tenant-Changes.yaml', 'Apply-Approved.yaml')
+        foreach ($name in 'Compare-PreProd-to-Dev.yaml', 'Tenant-Changes.yaml', 'Apply-Approved-Job.yaml')
         {
             $text = Get-Content (Join-Path $out $name) -Raw
             $text | Should -Not -Match '(?m)^pool:\s*\r?\n\s+\$\{\{'
-            $text | Should -Match '(?m)^    pool:\s*\r?\n\s+name: \$\{\{ parameters\.pools\['
+            $text | Should -Match '(?m)^    pool:\s*\r?\n\s+name: \$\{\{ (variables\.poolName|parameters\.pool) \}\}'
         }
     }
 }

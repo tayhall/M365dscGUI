@@ -1,7 +1,7 @@
 BeforeAll {
     $script:Script = Join-Path $PSScriptRoot '..\pipelines\scripts\Invoke-PipelineCompare.ps1'
 
-    # Stand-ins for the scripts that touch tenants: each one records the arguments it got in <name>.args next to it.
+    # Stand-ins for the compare and report tools: each one records the arguments it got in <name>.args next to it.
     function New-Rig
     {
         $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-cmp-' + [guid]::NewGuid().ToString('N'))
@@ -13,7 +13,6 @@ BeforeAll {
         }
         foreach ($name in $config.Keys) { Set-Content (Join-Path $dir "config\$name.psd1") -Value $config[$name] }
         $record = '$args -join " " | Set-Content (Join-Path $PSScriptRoot ($MyInvocation.MyCommand.Name + ".args"))'
-        Set-Content (Join-Path $dir 'connect.ps1') -Value ($record + "`n'ABABABABABABABABABABABABABABABABABABABAB'")
         Set-Content (Join-Path $dir 'compare.ps1') -Value ($record + "`n" + '$out = $args[$args.IndexOf("-OutputPath") + 1]; New-Item -ItemType Directory -Force $out | Out-Null; ''{"OpenFindings":2,"ByKind":"x","Manual":0}'' | Set-Content (Join-Path $out "summary.json")')
         Set-Content (Join-Path $dir 'report.ps1') -Value $record
         $dir
@@ -26,7 +25,7 @@ BeforeAll {
         try
         {
             & $script:Script -SourceExportPath 'S' -TargetExportPath 'T' -OutputPath $out -PreProdRun '101' -DevRun '102' `
-                -ConfigPath (Join-Path $Rig 'config') -ConnectScript (Join-Path $Rig 'connect.ps1') -CompareTool (Join-Path $Rig 'compare.ps1') -ReportTool (Join-Path $Rig 'report.ps1') @Arguments 6>&1 3>&1 | Out-Null
+                -ConfigPath (Join-Path $Rig 'config') -CompareTool (Join-Path $Rig 'compare.ps1') -ReportTool (Join-Path $Rig 'report.ps1') @Arguments 6>&1 3>&1 | Out-Null
         }
         finally { Remove-Item Env:PE_TEST_HOOKS -ErrorAction SilentlyContinue }
         $out
@@ -35,25 +34,23 @@ BeforeAll {
 }
 
 Describe 'pipelines\scripts\Invoke-PipelineCompare.ps1 source and target tenant' {
-    It 'the default call is PreProd to Dev: reads the Writer certificate, compiles, and builds an approvable report' {
+    It 'the default call is PreProd to Dev: reads nothing from a tenant, does not compile, and builds an approvable report' {
         $rig = New-Rig
         $null = Invoke-Compare $rig
-        (Get-Args $rig 'connect') | Should -Match '-Environment Dev -Role Writer -ThumbprintOnly'
-        (Get-Args $rig 'compare') | Should -Match '-Compile'
-        (Get-Args $rig 'compare') | Should -Match 'ABABABABAB'
+        $compare = Get-Args $rig 'compare'
+        $compare | Should -Not -Match '-Compile'
+        $compare | Should -Not -Match 'CertificateThumbprint|-ApplicationId'
+        $compare | Should -Match '-TargetTenantDomain dev\.onmicrosoft\.com'
         (Get-Args $rig 'report') | Should -Match '-SourceRun 101 -TargetRun 102'
         (Get-Args $rig 'report') | Should -Not -Match 'ReadOnlyReason'
     }
 
-    It 'Prod to PreProd reads the target''s Writer certificate, compiles, and builds an approvable report with its own summary' {
+    It 'Prod to PreProd builds an approvable report with its own summary' {
         $rig = New-Rig
         $out = Invoke-Compare $rig @{ SourceTenant = 'Prod'; TargetTenant = 'PreProd' }
-        (Get-Args $rig 'connect') | Should -Match '-Environment PreProd -Role Writer -ThumbprintOnly'
         $compare = Get-Args $rig 'compare'
-        $compare | Should -Match '-Compile'
+        $compare | Should -Not -Match '-Compile'
         $compare | Should -Match '-TargetTenantDomain preprod\.onmicrosoft\.com'
-        $compare | Should -Match '-ApplicationId 11111111-2222-3333-4444-555555555563'
-        $compare | Should -Match '-OrganizationName preprod\.onmicrosoft\.com'
         $report = Get-Args $rig 'report'
         $report | Should -Not -Match 'ReadOnlyReason'
         $report | Should -Match '-SourceLabel Prod'
@@ -67,11 +64,9 @@ Describe 'pipelines\scripts\Invoke-PipelineCompare.ps1 source and target tenant'
         $summary.TargetExportRun | Should -Be '102'
     }
 
-    It 'Prod to Dev is approvable like any other pair: Dev''s Writer certificate, MOFs, a report without a read-only reason' {
+    It 'Prod to Dev is approvable like any other pair, with a report without a read-only reason' {
         $rig = New-Rig
         $null = Invoke-Compare $rig @{ SourceTenant = 'Prod'; TargetTenant = 'Dev' }
-        (Get-Args $rig 'connect') | Should -Match '-Environment Dev -Role Writer'
-        (Get-Args $rig 'compare') | Should -Match '-Compile'
         (Get-Args $rig 'report') | Should -Not -Match 'ReadOnlyReason'
         (Get-Args $rig 'report') | Should -Match '-SourceLabel Prod -TargetLabel Dev'
     }
@@ -79,15 +74,21 @@ Describe 'pipelines\scripts\Invoke-PipelineCompare.ps1 source and target tenant'
     It 'Dev to PreProd works the other way round (promote)' {
         $rig = New-Rig
         $null = Invoke-Compare $rig @{ SourceTenant = 'Dev'; TargetTenant = 'PreProd' }
-        (Get-Args $rig 'connect') | Should -Match '-Environment PreProd -Role Writer'
         (Get-Args $rig 'report') | Should -Match '-SourceLabel Dev -TargetLabel PreProd'
     }
 
-    It 'a target whose config has no Writer app stops before anything is compared, and says so' {
+    It 'needs no Writer app, Key Vault or certificate of the target: only its domain' {
         $rig = New-Rig
-        Set-Content (Join-Path $rig 'config\Prod.psd1') -Value "@{ TenantDomain = 'prod.onmicrosoft.com'; KeyVault = 'prod-vault'; ShortName = 'prod'; ReaderAppId = '11111111-2222-3333-4444-555555555554' }"
-        { Invoke-Compare $rig @{ SourceTenant = 'Dev'; TargetTenant = 'Prod' } } | Should -Throw '*WriterAppId is missing*'
-        (Get-Args $rig 'compare') | Should -BeNullOrEmpty
+        Set-Content (Join-Path $rig 'config\Prod.psd1') -Value "@{ TenantDomain = 'prod.onmicrosoft.com'; ShortName = 'prod'; ReaderAppId = '11111111-2222-3333-4444-555555555554' }"
+        { Invoke-Compare $rig @{ SourceTenant = 'Dev'; TargetTenant = 'Prod' } } | Should -Not -Throw
+        (Get-Args $rig 'compare') | Should -Match '-TargetTenantDomain prod\.onmicrosoft\.com'
+    }
+
+    It 'has no parameter that reaches a certificate: no ConnectScript, no MofLayout' {
+        $cmd = Get-Command $script:Script
+        $cmd.Parameters.Keys | Should -Not -Contain 'ConnectScript'
+        $cmd.Parameters.Keys | Should -Not -Contain 'MofLayout'
+        (Get-Content $script:Script -Raw) | Should -Not -Match 'Thumbprint|Connect-PipelineTenant|-Compile'
     }
 
     It 'with -Workload AAD only AAD is complete, in the compare, the report and the summary (PreProd to Dev)' {

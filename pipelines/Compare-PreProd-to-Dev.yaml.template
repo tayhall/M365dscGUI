@@ -3,7 +3,8 @@ name: 'Compare ${{ parameters.from }} to ${{ parameters.to }} ${{ parameters.wor
 trigger: none
 
 # Compares the latest successful Full export of one tenant (from) with that of another (to), or the exports you name. Every pair builds
-# the MOF files and a report you can approve from (the To tenant is brought in line with From; its Writer app and the service connection chosen below are used). The exports are found at run time by
+# a report you can approve from (the To tenant is brought in line with From). Read-only: it reads the two export artifacts and signs in to
+# nothing, so it needs no service connection or certificate; Apply-Approved builds the MOF files and holds the only write access. The exports are found at run time by
 # the names of the export pipelines. Each tenant's identifiers are in pipelines/config/<Tenant>.psd1.
 parameters:
   - name: from
@@ -32,15 +33,7 @@ parameters:
     displayName: 'Export of the To tenant, a version of the chosen workload series, for example v9 (latest = its latest successful export)'
     type: string
     default: latest
-  - name: mofLayout
-    displayName: MOF layout (Combined = one Changes + one Removals; PerWorkload = a pair per workload, applied in stages). PreProd to Dev only.
-    type: string
-    default: Combined
-    values:
-      - Combined
-      - PerWorkload
 
-# poolName: the agent pool of the tenant this run is for (a compile-time choice; YAML variables are not changed at queue time).
 variables:
   __POOL_VARIABLE_TO__
 
@@ -115,34 +108,21 @@ jobs:
           & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Install-PipelineDependencies.ps1'
         displayName: Install PowerShell modules
 
-      # The service connection is chosen when the YAML is compiled, by the To tenant (Dev needs Key Vault for its Writer certificate's thumbprint).
-      - task: AzurePowerShell@5
+      - pwsh: |
+          & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineCompare.ps1' `
+              -SourceTenant $env:PE_FROM -TargetTenant $env:PE_TO -Workload $env:PE_WORKLOAD `
+              -SourceExportPath '$(Pipeline.Workspace)/from' `
+              -TargetExportPath '$(Pipeline.Workspace)/to' `
+              -OutputPath '$(Build.ArtifactStagingDirectory)/compare' `
+              -PreProdRun $env:PE_FROM_RUN -DevRun $env:PE_TO_RUN
         displayName: Compare the two exports
-        inputs:
-          ${{ if eq(parameters.to, 'Dev') }}:
-            azureSubscription: '__DEV_SERVICE_CONNECTION__'
-          __PROD_CONNECTION_BRANCH_TO__
-          ${{ else }}:
-            azureSubscription: '__PREPROD_SERVICE_CONNECTION__'
-          __AZ_POWERSHELL_VERSION__
-          pwsh: true
-          ScriptType: InlineScript
-          Inline: |
-            & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineCompare.ps1' `
-                -SourceTenant $env:PE_FROM -TargetTenant $env:PE_TO -Workload $env:PE_WORKLOAD `
-                -SourceExportPath '$(Pipeline.Workspace)/from' `
-                -TargetExportPath '$(Pipeline.Workspace)/to' `
-                -OutputPath '$(Build.ArtifactStagingDirectory)/compare' `
-                -MofLayout $env:PE_MOF_LAYOUT `
-                -PreProdRun $env:PE_FROM_RUN -DevRun $env:PE_TO_RUN
         env:
           PE_WORKLOAD: ${{ parameters.workload }}
           PE_FROM: ${{ parameters.from }}
           PE_TO: ${{ parameters.to }}
-          PE_MOF_LAYOUT: ${{ parameters.mofLayout }}
           PE_FROM_RUN: $(FROM_RUN)
           PE_TO_RUN: $(TO_RUN)
 
-      # The drift report and, for PreProd to Dev, the generated configuration, for review and for Apply-Dev.
+      # The drift report and the generated configuration text, for review.
       - publish: $(Build.ArtifactStagingDirectory)/compare
         artifact: DriftReport

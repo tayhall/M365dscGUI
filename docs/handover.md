@@ -513,10 +513,17 @@ One Compare pipeline with From and To pickers over Dev, PreProd and Prod; design
 
 ## Any tenant to any tenant (2026-12-01)
 
-- Compare: From is the reference, To is the tenant brought in line. Every pair builds MOFs and an approvable `drift-report.html`; the To tenant's `pipelines\config\<To>.psd1` needs `WriterAppId` (the Exchange organization name defaults to its tenant domain) and its Key Vault the Writer certificate. `summary.json` has `SourceTenant`, `TargetTenant`, `SourceExportRun`, `TargetExportRun` (and the old `PreProdExportRun` / `DevExportRun` for `Apply-Dev`).
+- Compare: From is the reference, To is the tenant brought in line. Every pair gives an approvable `drift-report.html` (since 2026-12-02 without MOFs or a Writer app, see the last section); the To tenant's `pipelines\config\<To>.psd1` needs `WriterAppId` (the Exchange organization name defaults to its tenant domain) and its Key Vault the Writer certificate. `summary.json` has `SourceTenant`, `TargetTenant`, `SourceExportRun`, `TargetExportRun` (and the old `PreProdExportRun` / `DevExportRun` for `Apply-Dev`).
 - Approved list: new optional `SourceTenant` slug beside `Tenant` (the target). Absent = `preprod`, so old lists still read. The report embeds it (`Meta.SourceTenant`) and the page writes it. Same tenant on both sides is refused.
 - `Apply-Approved.yaml` has a `target` parameter; pool, service connection and approval environment are chosen from it at compile time (`New-PipelineYaml.ps1`, settings `PreProdPool`, `ProdPool`, `PreProdEnvironment`, `ProdEnvironment`). `Read-ApprovedList.ps1 -TargetTenant` refuses a list for another tenant; the export pipelines and artifacts come from the list's tenants.
-- Deliberate gap: `Apply-Dev` (the MOF path) and Tenant changes' revert are still Dev-only. Blueprint as a source or target is not built.
+- Superseded by the last section: `Apply-Dev` is retired. Blueprint as a source or target is not built.
 - Not yet run in Azure DevOps. First runs: Compare Prod to Dev and PreProd to Dev, approve a few items, `Apply-Approved` target Dev in Test mode.
 
 - Pool and approval environment are never run-time parameters (a person queuing a run could change them and skip the Prod approval). Apply-Approved calls the job template `Apply-Approved-Job.yaml` once per target with the pool and environment as literals; Compare and Tenant changes set the pool through a compile-time `variables: poolName` block. Azure DevOps refuses `${{ if }}` blocks inside `pool:` itself. Not yet run in ADO.
+
+## Read-only Compare, Apply-Dev retired (2026-12-02)
+
+- Compare and Tenant changes are read-only. They read two export artifacts and write files: no service connection, no Azure task, no Key Vault read, no certificate, no compile (`Invoke-PipelineCompare.ps1` has no `-MofLayout` or `-ConnectScript`; the tool is called without `-Compile`). The report does not need MOF files.
+- Only Export (the Reader certificate) and `Apply-Approved` (the Writer certificate, read from Key Vault and used to build its own MOF files) touch a certificate. The approval of the target's environment is the gate on every write.
+- `Apply-Dev` (`Apply-Dev.yaml.template`, `Invoke-PipelineApply.ps1`) is removed. Deliberate gap: the Tenant changes revert (`Revert\`) can no longer be applied, because it was applied by `Apply-Dev`; use a Compare in the direction you want and `Apply-Approved`. Delete the `Apply-Dev` pipeline in ADO.
+- Possible next step: a Reader-only service connection for Export, and the Writer secret readable only by the `Apply-Approved` connection (Key Vault RBAC scoped per secret).

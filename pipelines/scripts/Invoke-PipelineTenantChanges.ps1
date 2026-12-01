@@ -3,10 +3,8 @@
     Compares a tenant's previous export with its latest export and builds the report and the revert and promote configurations. The whole
     tenant-changes step.
 .DESCRIPTION
-    The tenant's identifiers come from pipelines\config\<Tenant>.psd1. When that file has a Writer app (Dev), the revert configuration is
-    compiled to MOF with the Writer certificate's thumbprint read from Key Vault (nothing is imported); a tenant with no Writer app
-    (PreProd) gets the report and the configuration text only. The comparison itself is tools\Invoke-PETenantChanges.ps1. The run is
-    renamed to what it compared. Run it from an AzurePowerShell task.
+    Read-only: it reads two export folders and writes files; it reads no certificate and compiles nothing. The tenant's domain comes from
+    pipelines\config\<Tenant>.psd1. The comparison itself is tools\Invoke-PETenantChanges.ps1. The run is renamed to what it compared.
 #>
 param
 (
@@ -43,10 +41,9 @@ param
     # reported as unchecked.
     [string]$Workload = 'Full',
 
-    # For tests: another config folder, the tool and the certificate script.
+    # For tests: another config folder and the tool.
     [string]$ConfigPath = (Join-Path $PSScriptRoot '..\config'),
-    [string]$ToolPath = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\Invoke-PETenantChanges.ps1'),
-    [string]$ConnectScript = (Join-Path $PSScriptRoot 'Connect-PipelineTenant.ps1')
+    [string]$ToolPath = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\Invoke-PETenantChanges.ps1')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,15 +58,6 @@ $arguments = @{
 # The repo's noise rules apply here too: what they hide in a comparison of two tenants is not a change in one tenant either.
 $noiseFile = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'noise\noise-rules.json'
 if (Test-Path -LiteralPath $noiseFile) { $arguments += @{ NoiseRulePath = $noiseFile } }
-# Compile the revert only for a tenant with a real Writer app and organization name (a CHANGE-ME value is the unfilled example).
-$hasWriter = $config.WriterAppId -and $config.WriterAppId -notmatch 'CHANGE-ME' -and $config.OrganizationName -and $config.OrganizationName -notmatch 'CHANGE-ME'
-if ($hasWriter)
-{
-    $thumbprint = & $ConnectScript -Environment $Tenant -Role Writer -ThumbprintOnly
-    $arguments += @{ ApplicationId = $config.WriterAppId; OrganizationName = $config.OrganizationName; CertificateThumbprint = $thumbprint }
-}
-else { "$Tenant has no Writer app in its config: the report and the configuration text are written, the revert is not compiled." }
-
 & $ToolPath @arguments
 
 # The run states what it compared ('>' is not allowed in a run name).

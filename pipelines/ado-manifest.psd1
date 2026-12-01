@@ -106,7 +106,6 @@
         'tests\OwnId.Tests.ps1'
         'tests\Parse.Tests.ps1'
         'tests\PipelineApplyResult.Tests.ps1'
-        'tests\PipelineApplyTenant.Tests.ps1'
         'tests\PipelineApprovalHelpers.Tests.ps1'
         'tests\PipelineApprovedApply.Tests.ps1'
         'tests\PipelineTenantChanges.Tests.ps1'

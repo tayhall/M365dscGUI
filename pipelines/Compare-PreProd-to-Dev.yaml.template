@@ -40,8 +40,9 @@ parameters:
       - Combined
       - PerWorkload
 
+# The pool is the To tenant's (needs pwsh 7.6+ and local admin).
 pool:
-  name: '__POOL__'   # needs pwsh 7.6+ and local admin
+  __POOL_BRANCHES_TO__
 
 jobs:
   - job: CompareAndBuild

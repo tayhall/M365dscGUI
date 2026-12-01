@@ -6,6 +6,7 @@
 @{
     # Required
     Pool                     = 'CHANGE-ME agent pool'              # Windows, pwsh 7.6+, local admin
+    # Optional: a pool of its own for PreProd and for Prod (left out, Pool is used): PreProdPool = 'name', ProdPool = 'name'
     # One service connection per tenant, each able to read the secrets in that tenant's Key Vault.
     DevServiceConnection     = 'CHANGE-ME dev service connection'      # Export Dev, Compare (Dev's certificate thumbprint) and Apply
     PreProdServiceConnection = 'CHANGE-ME preprod service connection'  # Export PreProd

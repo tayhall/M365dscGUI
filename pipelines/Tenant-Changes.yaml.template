@@ -29,8 +29,9 @@ parameters:
     type: string
     default: previous
 
+# The pool is the tenant's (needs pwsh 7.6+ and local admin).
 pool:
-  name: '__POOL__'   # needs pwsh 7.6+ and local admin
+  __POOL_BRANCHES_TENANT__
 
 jobs:
   - job: TenantChanges

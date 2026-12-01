@@ -7,7 +7,7 @@ Headless: no GUI, no worker. They call the PolicyEngine module and Microsoft365D
 | `Export-PreProd.yaml`, `Export-Dev.yaml` and, when Prod is set up, `Export-Prod.yaml` (generated from the `.yaml.template` files) | Imports the tenant's Reader certificate from Key Vault, runs `tools\Export-M365DscTenant.ps1`, publishes `PreProdExport` / `DevExport`. What to export is one picker when you run it: Full or a single workload (see Configuration). |
 | `Compare-PreProd-to-Dev.yaml` | One Compare pipeline with a **From** and a **To** picker (Dev, PreProd, and Prod when it is set up; see "Compare" below). Finds the exports by the names of the export pipelines, runs `tools\Invoke-PEPipelineCompare.ps1` (PreProd to Dev only), publishes `DriftReport` (`drift-report.html`, `drift.csv`, `drift.json`, `Changes.ps1`, `Removals.ps1`, `Manual.json`, `MOF\Changes`, `MOF\Removals`). |
 | `Apply-Dev.yaml` | Applies the MOFs to Dev through the LCM (`tools\Invoke-PELcm.ps1`). Default mode is `Test`; Removals only when asked; gated by the `m365-dev` environment approval. |
-| `Apply-Approved-Dev.yaml` | Applies exactly the items of one approved list (`approvals/*.json`, from the drift report). Default mode `Test`; gated by the `m365-dev` environment approval. See "Approved apply" below. |
+| `Apply-Approved.yaml` | Applies exactly the items of one approved list (`approvals/*.json`, from the drift report) to the **target** tenant you pick (Dev, PreProd or Prod; the list must be for it). Default mode `Test`; gated by the approval of that target's environment (`m365-dev`, `m365-preprod`, `m365-prod`). See "Approved apply" below. |
 | `Tenant-Changes.yaml` | What changed in ONE tenant between two of its own exports. See "Tenant changes" below. |
 | `Bump-Dsc-Pin.yaml` | Changes the pinned Microsoft365DSC (and optionally Microsoft.Graph.Authentication) version in `src\PolicyEngine\Data\Versions.psd1` and opens a pull request. See "Bumping the DSC pins" below. |
 
@@ -39,7 +39,7 @@ Outside the pipeline (for example two local exports) run `tools\New-PEDriftRepor
 sides in the page and the list (the defaults are PreProd, Dev and `dev`). The report needs the two export run ids; the compare pipeline passes them.
 A manual run of `Invoke-PipelineCompare.ps1` without numeric `-PreProdRun` / `-DevRun` skips the report and says so.
 
-**Approved apply (`Apply-Approved-Dev.yaml`): apply only what was approved.** Parameters: `approvalFile` (a path inside `approvals/`, starting at `approvals/` and not at the project folder; prefilled with `approvals/approved.json`, editable), `mode`
+**Approved apply (`Apply-Approved.yaml`): apply only what was approved.** Parameters: `target` (the tenant the list changes: Dev, PreProd or Prod; the service connection, agent pool and approval environment are chosen from it, and the list must name the same tenant or the run stops before anything is downloaded), `approvalFile` (a path inside `approvals/`, starting at `approvals/` and not at the project folder; prefilled with `approvals/approved.json`, editable), `mode`
 (Test or Apply), `includeRemovals`, `maxAgeDays` (default 7). The safe order is a `Test` run first, then an `Apply` run:
 1. **Before anything else**: the run must be on the default branch (setting `DefaultBranch`, default `main`) and the list must be inside
    `approvals/` and pass the strict format rules. It then downloads the two export runs the list names (by run id, from the pipelines whose
@@ -95,7 +95,7 @@ config file (`pipelines\config\<To>.psd1`) needs `WriterAppId` and its Key Vault
 runs on the To tenant's service connection. Every pair builds the MOF files and an approvable `drift-report.html` (tick items, download `approved.json`). `summary.json` names
 `SourceTenant`, `TargetTenant` and the two export run ids. The approval gate for writing to a tenant is an Azure DevOps environment on its apply pipeline.
 
-Applying is still Dev-only for now: `Apply-Dev` and `Apply-Approved-Dev` refuse a run whose target is not Dev, before anything connects. Applying to PreProd and Prod is the next step.
+**Applying.** `Apply-Approved` takes the target as a parameter and applies a list to Dev, PreProd or Prod. The list records the tenant it changes (`Tenant`) and the tenant of the reference export (`SourceTenant`; a list made before this had none and is read as PreProd's), so the right two exports are downloaded by run id (`<Tenant>Export`) and pinned by hash. The target's `pipelines\config\<Target>.psd1` needs `WriterAppId` and its Key Vault the Writer certificate; the settings can name `PreProdPool` / `ProdPool` and `PreProdEnvironment` / `ProdEnvironment` (defaults: `Pool`, `m365-preprod`, `m365-prod`). `Apply-Dev` (the MOF path) is still Dev-only and refuses a compare run that targets another tenant before anything connects.
 
 **Prod is optional.** Set `ProdServiceConnection` (and, if the pipeline is named differently, `ExportProdPipeline`, default `M365DSC - Export Prod tenant`) in `pipeline.settings.psd1`, fill in
 `pipelines\config\Prod.psd1` (a Reader app, like PreProd), generate the YAML and create the `Export-Prod` pipeline. Without `ProdServiceConnection` there is no Prod anywhere: no `Export-Prod.yaml`, and Prod is not offered in the Compare
@@ -113,7 +113,7 @@ compare pipeline, so the report shows only the tenant's own changes, not differe
   counting on its own) or, for an old run whose name has no counter, its numeric run id. "Previous" is looked up over the Azure DevOps API, not calculated as the number minus one, because the
   counter also counts failed runs. The run renames itself to what it compared (`Dev Full changes v8 to v9`) and says so first in the log.
 - **Outputs** (artifact `TenantChanges`, one folder named for the tenant, for example `Dev\`):
-  - `Report.html`: the drift report (its list cannot be applied by `Apply-Approved-Dev`, the tenant in it is `dev-changes`).
+  - `Report.html`: the drift report (its list cannot be applied by `Apply-Approved`, the tenant in it is `dev-changes`).
   - `summary.json`: the tenant, both export names and run ids, and the counts of both directions.
   - `Revert\`: previous = expected, the layout of a compare run (`Changes.ps1`, `Removals.ps1`, `Manual.json`, `drift.*`, `summary.json`, and for a tenant with a Writer app (Dev)
     `ConfigurationData.psd1` and the compiled `MOF\Changes\localhost.mof` and `MOF\Removals\localhost.mof`).

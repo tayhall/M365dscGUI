@@ -70,6 +70,8 @@ Describe 'New-PEApprovedList / Save / Read' {
         @{ Name = 'Format 2'; Mutate = { param ($j) $j.Format = 2 } }
         @{ Name = 'a Tenant of Dev Tenant'; Mutate = { param ($j) $j.Tenant = 'Dev Tenant' } }
         @{ Name = 'an ExcludedProperties entry with a space'; Mutate = { param ($j) $j.Items[3].ExcludedProperties = @('a b') } }
+        @{ Name = 'a SourceTenant that is not a slug'; Mutate = { param ($j) $j.SourceTenant = 'Pre Prod' } }
+        @{ Name = 'the same tenant as source and target'; Mutate = { param ($j) $j.SourceTenant = 'dev' } }
     ) {
         $j = (New-TestList | ConvertTo-Json -Depth 8) | ConvertFrom-Json -DateKind String
         & $Mutate $j
@@ -89,5 +91,24 @@ Describe 'Read-PEApprovedList Counts order' {
         $j.Counts = @($j.Counts[2], $j.Counts[0], $j.Counts[1])
         $path = Save-Json ($j | ConvertTo-Json -Depth 8)
         { Read-PEApprovedList -Path $path } | Should -Not -Throw
+    }
+}
+
+Describe 'The source tenant of an approved list' {
+    It 'is recorded (default preprod) and survives Save and Read' {
+        (New-TestList).SourceTenant | Should -Be 'preprod'
+        $list = New-PEApprovedList -Tenant 'preprod' -SourceTenant 'prod' -ApprovedBy 'a' -Source (New-Side '1') -Target (New-Side '2') `
+            -Item @(@{ Action = 'Create'; ResourceType = 'AADGroup'; Key = 'X'; ExcludedProperties = @() }) -ModuleVersion '2.26.1104.1'
+        $path = Join-Path (Join-Path (Join-Path ([System.IO.Path]::GetTempPath()) ('pe-al-' + [guid]::NewGuid().ToString('N'))) 'approvals') 'a.json'
+        Save-PEApprovedList -List $list -Path $path
+        $back = Read-PEApprovedList -Path $path
+        $back.Tenant | Should -Be 'preprod'
+        $back.SourceTenant | Should -Be 'prod'
+    }
+
+    It 'a list made before tenants could be chosen (no SourceTenant) is still accepted' {
+        $j = (New-TestList | ConvertTo-Json -Depth 8) | ConvertFrom-Json -DateKind String
+        $j.PSObject.Properties.Remove('SourceTenant')
+        { Read-PEApprovedList -Path (Save-Json ($j | ConvertTo-Json -Depth 8)) } | Should -Not -Throw
     }
 }

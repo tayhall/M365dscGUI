@@ -93,6 +93,7 @@
       CreatedUtc: isoNoMillis(now || new Date()),
       ApprovedBy: approver,
       Tenant: meta.Tenant,
+      SourceTenant: meta.SourceTenant,
       ModuleVersion: meta.ModuleVersion,
       Source: { Run: meta.Source.Run, ExportedAt: meta.Source.ExportedAt, Fingerprint: meta.Source.Fingerprint },
       Target: { Run: meta.Target.Run, ExportedAt: meta.Target.ExportedAt, Fingerprint: meta.Target.Fingerprint },

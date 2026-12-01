@@ -7,11 +7,11 @@
     Microsoft365DSC's Invoke-M365DSCConfigurationBuild to compile. Nothing here connects to a tenant and nothing is applied.
 
     These checks are on the run as a whole and stop it BEFORE anything is written, with a message that names the cause:
-      list's tenant   the list is for the tenant this pipeline applies to (-ExpectedTenant, dev)
+      list's tenants  the list is for the tenant this run applies to (-ExpectedTenant) and, when given, its source export is of -ExpectedSourceTenant
       G1 complete     neither export has a failed component, a Graph shortfall line ("Graph reported N items but only M were returned"),
                       or a missing export.log: re-export instead
       G7 pinned       each export's SHA-256 is the one the list names, so the list is applied to what was reviewed
-      G8 not too old  the Dev export in the list is not older than -MaxAgeDays (and not dated in the future)
+      G8 not too old  the target's export in the list is not older than -MaxAgeDays (and not dated in the future)
     Writes into -OutputPath: outcomes.json (one row per approved item: Action, ResourceType, Key, Outcome, Reason, ResourceId; Outcome is
     ToApply, NoActionRequired, Skipped or NotGenerated), summary.json (Totals, ByTypeAction, Lines such as "Create 10 AADGroup"),
     NN-<Type>-<Phase>.ps1 for each configuration in apply order (all Changes, then Removals) and, unless -NoCompile, MOF\NN-<Type>-<Phase>\.
@@ -23,7 +23,7 @@ param
     [Parameter(Mandatory)]
     [string]$ListPath,
 
-    # Folders holding export.ps1 and export.log: PreProd (what Dev should look like) and Dev. They must be the exports the list names.
+    # Folders holding export.ps1 and export.log: the source (what the target should look like) and the target. They must be the exports the list names.
     [Parameter(Mandatory)]
     [string]$SourceExportPath,
 
@@ -39,9 +39,13 @@ param
     [ValidateRange(1, 365)]
     [int]$MaxAgeDays = 7,
 
-    # The tenant slug the list must carry (the apply pipeline only ever applies to Dev).
+    # The tenant slug the list must carry: the tenant this run applies to.
     [ValidatePattern('\A[a-z0-9][a-z0-9-]{0,39}\z')]
     [string]$ExpectedTenant = 'dev',
+
+    # The tenant slug the list's source export must be of. Not given: not checked (lists made before tenants could be chosen are PreProd's).
+    [ValidatePattern('\A[a-z0-9][a-z0-9-]{0,39}\z')]
+    [string]$ExpectedSourceTenant = '',
 
     [string[]]$CompleteWorkload = @('AAD', 'Intune', 'EXO', 'Teams'),
 
@@ -51,7 +55,7 @@ param
     [string]$OrganizationName,
     [switch]$NoCompile,
 
-    # For tests: the time the age of the Dev export is measured against.
+    # For tests: the time the age of the target's export is measured against.
     [datetime]$Now = [datetime]::UtcNow
 )
 
@@ -63,9 +67,14 @@ if ($list.Tenant -cne $ExpectedTenant)
 {
     throw "The approved list is for tenant '$($list.Tenant)', but this pipeline applies to '$ExpectedTenant'. Nothing was built."
 }
+$listSource = if ($null -ne $list.PSObject.Properties['SourceTenant']) { [string]$list.SourceTenant } else { 'preprod' }
+if ($ExpectedSourceTenant -and $listSource -cne $ExpectedSourceTenant)
+{
+    throw "The approved list's source export is of tenant '$listSource', but this run was given the '$ExpectedSourceTenant' export as the source. Nothing was built."
+}
 
 # G1, G7: both exports, before anything else is read or written.
-foreach ($side in @(@{ Name = 'PreProd'; Path = $SourceExportPath; Pinned = $list.Source }, @{ Name = 'Dev'; Path = $TargetExportPath; Pinned = $list.Target }))
+foreach ($side in @(@{ Name = "source ($listSource)"; Path = $SourceExportPath; Pinned = $list.Source }, @{ Name = "target ($($list.Tenant))"; Path = $TargetExportPath; Pinned = $list.Target }))
 {
     if (-not (Test-Path -LiteralPath (Join-Path $side.Path 'export.ps1'))) { throw "No export.ps1 in the $($side.Name) export folder $($side.Path)." }
     $check = Test-PEExportComplete -Path $side.Path
@@ -79,21 +88,21 @@ foreach ($side in @(@{ Name = 'PreProd'; Path = $SourceExportPath; Pinned = $lis
     }
 }
 
-# G8: Dev can have changed since it was exported.
+# G8: the target can have changed since it was exported.
 $exportedAt = [datetime]::Parse($list.Target.ExportedAt, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal)
 $ageDays = ($Now.ToUniversalTime() - $exportedAt).TotalDays
 if ($ageDays -lt (-5 / 1440))
 {
-    throw "The Dev export in the approved list (run $($list.Target.Run)) is dated in the future ($($list.Target.ExportedAt)), so its age cannot be trusted. Nothing was built."
+    throw "The target's export in the approved list (run $($list.Target.Run)) is dated in the future ($($list.Target.ExportedAt)), so its age cannot be trusted. Nothing was built."
 }
 if ($ageDays -gt $MaxAgeDays)
 {
-    throw ("The Dev export in the approved list (run $($list.Target.Run)) is {0:n1} days old, older than the maximum of $MaxAgeDays. Dev may have changed since: export it again and approve again. Nothing was built." -f $ageDays)
+    throw ("The target's export in the approved list (run $($list.Target.Run)) is {0:n1} days old, older than the maximum of $MaxAgeDays. The tenant may have changed since: export it again and approve again. Nothing was built." -f $ageDays)
 }
 
 if (-not $NoCompile -and -not ($ApplicationId -and $CertificateThumbprint -and $OrganizationName))
 {
-    throw 'Compiling needs -ApplicationId, -CertificateThumbprint and -OrganizationName (Dev''s Writer app), or pass -NoCompile.'
+    throw 'Compiling needs -ApplicationId, -CertificateThumbprint and -OrganizationName (the target tenant''s Writer app), or pass -NoCompile.'
 }
 
 # The comparison and the generation, in a throwaway folder: the output folder stays empty until everything above has held.
@@ -134,6 +143,7 @@ $totals = [ordered]@{
     List          = (Split-Path $ListPath -Leaf)
     ApprovedBy    = $list.ApprovedBy
     Tenant        = $list.Tenant
+    SourceTenant  = $listSource
     SourceRun     = $list.Source.Run
     TargetRun     = $list.Target.Run
     Totals        = $totals
@@ -179,7 +189,7 @@ if (-not $NoCompile -and $names.Count -gt 0)
         $null = Invoke-M365DSCConfigurationBuild -Path (Join-Path $OutputPath "$($names[$i]).ps1") -ConfigurationDataPath $dataPath -ConfigurationName $built.Configs[$i].ConfigurationName -OutputPath $mofPath -Engine Standard
         "Compiled $($names[$i]) -> $mofPath ($(@(Get-ChildItem -LiteralPath $mofPath -Filter *.mof).Count) MOF)"
         # Pre-flight: the apply result is matched to the approved items by the resource ids Microsoft365DSC wrote into the MOF. If they are
-        # not the ones expected, stop now (nothing has touched Dev) instead of ending with every item Failed.
+        # not the ones expected, stop now (nothing has touched the target) instead of ending with every item Failed.
         $rows = @($built.Items | Where-Object { $_.Outcome -eq 'ToApply' -and $_.ConfigurationName -eq $built.Configs[$i].ConfigurationName })
         $unknown = @($rows | Where-Object { -not $_.ResourceId })
         if ($unknown.Count -gt 0) { throw "$($names[$i]): the DSC resource id of $($unknown.Count) approved item(s) could not be worked out, so the apply result could not be matched to them. Nothing was applied." }

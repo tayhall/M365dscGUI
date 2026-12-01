@@ -466,8 +466,8 @@ Things to know:
 
 ## Approved apply (2026-11-03)
 
-What it is: `pipelines/Apply-Approved-Dev.yaml.template` (generated to `Apply-Approved-Dev.yaml`). It applies exactly the items of one approved list
-(`approvals/*.json`, made in `drift-report.html` and committed to the default branch) to Dev. Design: `docs/superpowers/specs/2026-11-03-approved-drift-apply-design.md`;
+What it is: `pipelines/Apply-Approved.yaml.template` (generated to `Apply-Approved.yaml`; it was `Apply-Approved-Dev` until the target became a parameter: recreate the ADO pipeline from the new file). It applies exactly the items of one approved list
+(`approvals/*.json`, made in `drift-report.html` and committed to the default branch) to the target tenant (Dev, PreProd or Prod) the list is for. Design: `docs/superpowers/specs/2026-11-03-approved-drift-apply-design.md`;
 plan: `docs/superpowers/plans/2026-11-03-approved-apply-pipeline.md` (tasks 1 to 8; the GUI half, `...-approved-apply-gui.md`, is still unbuilt).
 
 Pieces: `Get-PEExportFingerprint` / `Test-PEExportComplete` (`ExportIntegrity.ps1`), `New-/Save-/Read-PEApprovedList` (strict format; the order of `Counts` rows is not part
@@ -504,10 +504,17 @@ Things to know:
 ## Compare picker and Prod (2026-11-17)
 
 One Compare pipeline with From and To pickers over Dev, PreProd and Prod; design `docs/superpowers/specs/2026-11-17-compare-picker-design.md`, plan `docs/superpowers/plans/2026-11-17-compare-picker.md`.
-- Only PreProd to Dev builds MOFs and an approvable report (and so only that pair can be applied). Every other pair, including Prod to Dev, is a read-only report (`New-PEDriftReport.ps1 -ReadOnlyReason`).
-  Deliberate gap: `Apply-Approved-Dev` and `Apply-Dev` still assume PreProd as the source; opening Prod to Dev would need the approved list to record its source tenant.
+- Superseded: every pair now builds MOFs and an approvable report, with the To tenant's Writer app (see "Any tenant to any tenant" below). `New-PEDriftReport.ps1 -ReadOnlyReason` still exists but the pipeline no longer uses it.
 - The Compare pipeline finds the exports at run time (`Resolve-ExportPipelineIds.ps1`, `Resolve-TenantExports.ps1 -NoPrevious -VariablePrefix`), no pipeline resources and no ids in settings. It keeps its old
   name (`Compare-PreProd-to-Dev.yaml`, `M365DSC - Compare PreProd to Dev and build MOFs`) because `Apply-Dev` reads its `DriftReport` by that name; renaming both is a small separate change.
 - Prod is optional (`ProdServiceConnection` in the settings), read-only like PreProd, with `pipelines\config\Prod.psd1` and an `Export-Prod` pipeline.
 - NOT verified: a run in Azure DevOps (the template syntax, the `elseif` service-connection branch and the `DownloadPipelineArtifact@2` folder were checked only by the generator tests).
 - Compare also has the workload picker (Full or one workload): both exports come from that series, versions are that series' numbers, and a single workload is the only complete one. The old per-workload checkboxes of Compare (`PE_WL_*`) and `Get-WorkloadSelection.ps1` are gone: the dropdown alone decides. `summary.json` records `Workload`.
+
+## Any tenant to any tenant (2026-12-01)
+
+- Compare: From is the reference, To is the tenant brought in line. Every pair builds MOFs and an approvable `drift-report.html`; the To tenant's `pipelines\config\<To>.psd1` needs `WriterAppId` (the Exchange organization name defaults to its tenant domain) and its Key Vault the Writer certificate. `summary.json` has `SourceTenant`, `TargetTenant`, `SourceExportRun`, `TargetExportRun` (and the old `PreProdExportRun` / `DevExportRun` for `Apply-Dev`).
+- Approved list: new optional `SourceTenant` slug beside `Tenant` (the target). Absent = `preprod`, so old lists still read. The report embeds it (`Meta.SourceTenant`) and the page writes it. Same tenant on both sides is refused.
+- `Apply-Approved.yaml` has a `target` parameter; pool, service connection and approval environment are chosen from it at compile time (`New-PipelineYaml.ps1`, settings `PreProdPool`, `ProdPool`, `PreProdEnvironment`, `ProdEnvironment`). `Read-ApprovedList.ps1 -TargetTenant` refuses a list for another tenant; the export pipelines and artifacts come from the list's tenants.
+- Deliberate gap: `Apply-Dev` (the MOF path) and Tenant changes' revert are still Dev-only. Blueprint as a source or target is not built.
+- Not yet run in Azure DevOps. First runs: Compare Prod to Dev and PreProd to Dev, approve a few items, `Apply-Approved` target Dev in Test mode.

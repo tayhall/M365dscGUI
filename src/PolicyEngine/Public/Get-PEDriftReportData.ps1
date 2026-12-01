@@ -36,6 +36,10 @@ function Get-PEDriftReportData
         [Parameter(Mandatory)]
         [string]$Tenant,
 
+        # The tenant slug of the source export (the reference), written into the approved list beside Tenant (the target).
+        [ValidatePattern('\A[a-z0-9][a-z0-9-]{0,39}\z')]
+        [string]$SourceTenant = 'preprod',
+
         # @{ Run; ExportedAt; Fingerprint } of the PreProd (source) and Dev (target) exports, as New-PEApprovedList takes them.
         [Parameter(Mandatory)]
         [hashtable]$Source,
@@ -221,6 +225,7 @@ function Get-PEDriftReportData
     [pscustomobject][ordered]@{
         Meta   = [pscustomobject][ordered]@{
             Tenant        = $Tenant
+            SourceTenant  = $SourceTenant
             SourceLabel   = $SourceLabel
             TargetLabel   = $TargetLabel
             Source        = & $side $Source

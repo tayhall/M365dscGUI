@@ -33,6 +33,9 @@ $tokens = [ordered]@{
     ExportProdPipeline      = '__EXPORT_PROD_PIPELINE__'
     RepoFolder              = '__REPO_FOLDER__'
     DevEnvironment          = '__DEV_ENVIRONMENT__'
+    # Optional: the environment (with the approval gate) of the PreProd / Prod target of the approved apply.
+    PreProdEnvironment      = '__PREPROD_ENVIRONMENT__'
+    ProdEnvironment         = '__PROD_ENVIRONMENT__'
     ExportPreProdPipeline   = '__EXPORT_PREPROD_PIPELINE__'
     ExportDevPipeline       = '__EXPORT_DEV_PIPELINE__'
     ComparePipeline         = '__COMPARE_PIPELINE__'
@@ -42,6 +45,8 @@ $tokens = [ordered]@{
 $defaults = @{
     RepoFolder            = 'M365dscGUI'
     DevEnvironment        = 'm365-dev'
+    PreProdEnvironment    = 'm365-preprod'
+    ProdEnvironment       = 'm365-prod'
     ExportPreProdPipeline = 'M365DSC - Export PreProd tenant'
     ExportDevPipeline     = 'M365DSC - Export Dev tenant'
     ExportProdPipeline    = 'M365DSC - Export Prod tenant'
@@ -83,7 +88,7 @@ $values = @{}
 $problems = @()
 foreach ($name in $tokens.Keys)
 {
-    if ($name -in 'ProdServiceConnection', 'ExportProdPipeline' -and -not $prodEnabled) { continue }
+    if ($name -in 'ProdServiceConnection', 'ExportProdPipeline', 'ProdEnvironment' -and -not $prodEnabled) { continue }
     # The tenant pools fall back to Pool.
     if ($name -in 'PreProdPool', 'ProdPool' -and -not ($settings.ContainsKey($name) -and -not [string]::IsNullOrWhiteSpace([string]$settings[$name]))) { $settings[$name] = [string]$settings['Pool'] }
     $value = if ($settings.ContainsKey($name)) { [string]$settings[$name] } else { [string]$defaults[$name] }
@@ -115,6 +120,14 @@ foreach ($w in $workloadList)
     if ([string]$w.Name -match '[
 ]') { throw "The Name of workload $($w.Prefix) in $WorkloadsPath must be one line." }
 }
+# Compile-time branches on a tenant parameter: one ${{ if }} / ${{ elseif }} block per tenant, each setting one key. Prod only when it is set up.
+function Get-TenantBranch
+{
+    param ([string]$Parameter, [string]$Key, [string]$Dev, [string]$PreProd, [string]$Prod)
+    $lines = @("`${{ if eq(parameters.$Parameter, 'Dev') }}:", "  ${Key}: '$Dev'", "`${{ elseif eq(parameters.$Parameter, 'PreProd') }}:", "  ${Key}: '$PreProd'")
+    if ($prodEnabled) { $lines += @("`${{ elseif eq(parameters.$Parameter, 'Prod') }}:", "  ${Key}: '$Prod'") }
+    $lines
+}
 $expansions = [ordered]@{
     # The tenants a picker offers; Prod only when it is set up. The service connection of a Prod target (an elseif between Dev and the default).
     '__TENANT_CHOICES__'               = @('- Dev', '- PreProd') + @($(if ($prodEnabled) { '- Prod' }))
@@ -122,8 +135,12 @@ $expansions = [ordered]@{
     '__PROD_CONNECTION_BRANCH_TO__'    = @($(if ($prodEnabled) { "`${{ elseif eq(parameters.to, 'Prod') }}:"; "  azureSubscription: '$($values['ProdServiceConnection'])'" }))
     # The values of the workload picker of the export, Tenant-Changes and Compare pipelines: Full (the default workloads) and each workload by prefix.
     # The pool of the tenant a run is for (To in Compare, tenant in Tenant changes): Dev uses Pool; Prod only when it is set up.
-    '__POOL_BRANCHES_TO__'             = @("`${{ if eq(parameters.to, 'Dev') }}:", "  name: '$($values['Pool'])'", "`${{ elseif eq(parameters.to, 'PreProd') }}:", "  name: '$($values['PreProdPool'])'") + @($(if ($prodEnabled) { "`${{ elseif eq(parameters.to, 'Prod') }}:"; "  name: '$($values['ProdPool'])'" }))
-    '__POOL_BRANCHES_TENANT__'         = @("`${{ if eq(parameters.tenant, 'Dev') }}:", "  name: '$($values['Pool'])'", "`${{ elseif eq(parameters.tenant, 'PreProd') }}:", "  name: '$($values['PreProdPool'])'") + @($(if ($prodEnabled) { "`${{ elseif eq(parameters.tenant, 'Prod') }}:"; "  name: '$($values['ProdPool'])'" }))
+    '__POOL_BRANCHES_TO__'             = @(Get-TenantBranch 'to' 'name' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
+    '__POOL_BRANCHES_TENANT__'         = @(Get-TenantBranch 'tenant' 'name' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
+    # The apply pipeline's target (a parameter): its pool, the environment with the approval gate, and the service connection.
+    '__POOL_BRANCHES_TARGET__'         = @(Get-TenantBranch 'target' 'name' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
+    '__ENVIRONMENT_BRANCHES_TARGET__'  = @(Get-TenantBranch 'target' 'name' $values['DevEnvironment'] $values['PreProdEnvironment'] $values['ProdEnvironment'])
+    '__CONNECTION_BRANCHES_TARGET__'   = @(Get-TenantBranch 'target' 'azureSubscription' $values['DevServiceConnection'] $values['PreProdServiceConnection'] $values['ProdServiceConnection'])
     '__WORKLOAD_CHOICES__'             =@('- Full') + @($workloadList | ForEach-Object { "- $($_.Prefix)" })
     '__AZ_POWERSHELL_VERSION__'        = @($(if ($azVersion) { 'azurePowerShellVersion: OtherVersion'; "preferredAzurePowerShellVersion: '$azVersion'" } else { 'azurePowerShellVersion: LatestVersion' }))
 }

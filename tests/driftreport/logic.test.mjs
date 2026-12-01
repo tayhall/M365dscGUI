@@ -9,6 +9,7 @@ const FP = 'a'.repeat(64);
 const data = {
   Meta: {
     Tenant: 'dev',
+    SourceTenant: 'prod',
     Source: { Run: '101', ExportedAt: '2026-11-03T10:00:00Z', Fingerprint: FP },
     Target: { Run: '102', ExportedAt: '2026-11-03T10:05:00Z', Fingerprint: 'b'.repeat(64) },
     ModuleVersion: '2.26.1104.1',
@@ -32,10 +33,11 @@ const build = (selection, by = 'andrew', removals = false) => R.buildApprovedLis
 
 test('builds the exact approved list shape', () => {
   const list = build({ ...sel('Create|AADGroup|Finance'), 'Update|AADGroup|Sales': { excluded: ['MailNickname'] } });
-  assert.deepEqual(Object.keys(list), ['Format', 'CreatedUtc', 'ApprovedBy', 'Tenant', 'ModuleVersion', 'Source', 'Target', 'Items', 'Counts']);
+  assert.deepEqual(Object.keys(list), ['Format', 'CreatedUtc', 'ApprovedBy', 'Tenant', 'SourceTenant', 'ModuleVersion', 'Source', 'Target', 'Items', 'Counts']);
   assert.equal(list.Format, 1);
   assert.equal(list.CreatedUtc, '2026-11-03T12:00:00Z');
   assert.equal(list.Tenant, 'dev');
+  assert.equal(list.SourceTenant, 'prod');
   assert.deepEqual(Object.keys(list.Source), ['Run', 'ExportedAt', 'Fingerprint']);
   assert.deepEqual(Object.keys(list.Items[0]), ['Action', 'ResourceType', 'Key', 'ExcludedProperties']);
   assert.deepEqual(list.Items[1].ExcludedProperties, ['MailNickname']);

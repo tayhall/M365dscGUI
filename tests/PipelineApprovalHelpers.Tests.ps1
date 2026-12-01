@@ -4,11 +4,12 @@ BeforeAll {
 
     function New-Approvals
     {
+        param ([string]$Tenant = 'dev', [string]$SourceTenant = 'preprod')
         $env:PE_TEST_HOOKS = '1'
         $root = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-ah-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path (Join-Path $root 'approvals') -Force | Out-Null
         $side = { param ($run) @{ Run = $run; ExportedAt = '2026-11-03T10:00:00Z'; Fingerprint = ('a' * 64) } }
-        $list = New-PEApprovedList -Tenant 'dev' -ApprovedBy 'andrew' -Source (& $side '4711') -Target (& $side '4712') -ModuleVersion '2.26.1104.1' `
+        $list = New-PEApprovedList -Tenant $Tenant -SourceTenant $SourceTenant -ApprovedBy 'andrew' -Source (& $side '4711') -Target (& $side '4712') -ModuleVersion '2.26.1104.1' `
             -Item @(@{ Action = 'Create'; ResourceType = 'AADGroup'; Key = 'Finance'; ExcludedProperties = @() })
         $path = Join-Path $root 'approvals\a.json'
         Save-PEApprovedList -List $list -Path $path
@@ -50,10 +51,41 @@ Describe 'pipelines\scripts\Read-ApprovedList.ps1' {
     It 'prints the two export run ids as pipeline variables and a one-line summary' {
         $a = New-Approvals
         $env:BUILD_SOURCEBRANCH = 'refs/heads/main'
-        $out = @(& (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $a.List -ApprovalsRoot $a.Approvals 6>&1 | ForEach-Object { "$_" })
-        $out | Should -Contain '##vso[task.setvariable variable=PREPROD_RUN]4711'
-        $out | Should -Contain '##vso[task.setvariable variable=DEV_RUN]4712'
+        $out = @(& (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $a.List -TargetTenant Dev -ApprovalsRoot $a.Approvals 6>&1 | ForEach-Object { "$_" })
+        $out | Should -Contain '##vso[task.setvariable variable=SOURCE_RUN]4711'
+        $out | Should -Contain '##vso[task.setvariable variable=TARGET_RUN]4712'
         ($out -join "`n") | Should -Match 'Create 1 AADGroup'
+    }
+
+    It 'names the tenants of a list: the source (default PreProd for an old list) and the target, with their artifacts' {
+        $a = New-Approvals
+        $env:BUILD_SOURCEBRANCH = 'refs/heads/main'
+        $out = @(& (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $a.List -TargetTenant Dev -ApprovalsRoot $a.Approvals 6>&1 | ForEach-Object { "$_" })
+        $out | Should -Contain '##vso[task.setvariable variable=SOURCE_TENANT]PreProd'
+        $out | Should -Contain '##vso[task.setvariable variable=TARGET_TENANT]Dev'
+        $out | Should -Contain '##vso[task.setvariable variable=SOURCE_ARTIFACT]PreProdExport'
+        $out | Should -Contain '##vso[task.setvariable variable=TARGET_ARTIFACT]DevExport'
+    }
+
+    It 'reads a Prod-to-PreProd list for the PreProd target' {
+        $a = New-Approvals -Tenant 'preprod' -SourceTenant 'prod'
+        $env:BUILD_SOURCEBRANCH = 'refs/heads/main'
+        $out = @(& (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $a.List -TargetTenant PreProd -ApprovalsRoot $a.Approvals 6>&1 | ForEach-Object { "$_" })
+        $out | Should -Contain '##vso[task.setvariable variable=SOURCE_TENANT]Prod'
+        $out | Should -Contain '##vso[task.setvariable variable=TARGET_TENANT]PreProd'
+        $out | Should -Contain '##vso[task.setvariable variable=SOURCE_ARTIFACT]ProdExport'
+    }
+
+    It 'refuses a list that is for another tenant than the pipeline run applies to, before anything is downloaded' {
+        $a = New-Approvals -Tenant 'preprod' -SourceTenant 'prod'
+        $env:BUILD_SOURCEBRANCH = 'refs/heads/main'
+        { & (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $a.List -TargetTenant Dev -ApprovalsRoot $a.Approvals } | Should -Throw "*for tenant 'preprod'*applies to Dev*"
+    }
+
+    It 'refuses a list that is for a tenant the pipelines do not know' {
+        $a = New-Approvals -Tenant 'contoso'
+        $env:BUILD_SOURCEBRANCH = 'refs/heads/main'
+        { & (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $a.List -TargetTenant Dev -ApprovalsRoot $a.Approvals } | Should -Throw "*'contoso'*not one of*"
     }
 
     It 'refuses a list that does not pass the format rules' {
@@ -63,13 +95,13 @@ Describe 'pipelines\scripts\Read-ApprovedList.ps1' {
         $json.Items[0] | Add-Member -NotePropertyName Value -NotePropertyValue 'x'
         $bad = Join-Path $a.Approvals 'bad.json'
         [System.IO.File]::WriteAllText($bad, ($json | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
-        { & (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $bad -ApprovalsRoot $a.Approvals } | Should -Throw 'Approved list*'
+        { & (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $bad -TargetTenant Dev -ApprovalsRoot $a.Approvals } | Should -Throw 'Approved list*'
     }
 
     It 'refuses another branch before reading the list' {
         $a = New-Approvals
         $env:BUILD_SOURCEBRANCH = 'refs/heads/other'
-        { & (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $a.List -ApprovalsRoot $a.Approvals } | Should -Throw '*default branch*'
+        { & (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $a.List -TargetTenant Dev -ApprovalsRoot $a.Approvals } | Should -Throw '*default branch*'
     }
 }
 
@@ -80,7 +112,7 @@ Describe 'pipelines\scripts\New-ExportRetentionLease.ps1' {
         $env:SYSTEM_ACCESSTOKEN = 'token-not-logged'
         $global:PERetentionCalls = [System.Collections.Generic.List[object]]::new()
         Mock Invoke-RestMethod { $global:PERetentionCalls.Add(@{ Uri = $Uri; Body = $Body; Headers = $Headers }) }
-        & (Join-Path $script:Dir 'New-ExportRetentionLease.ps1') -PreProdRun 4711 -DevRun 4712 -PreProdDefinitionId 21 -DevDefinitionId 22 -DaysValid 60 6>&1 | Out-Null
+        & (Join-Path $script:Dir 'New-ExportRetentionLease.ps1') -SourceRun 4711 -TargetRun 4712 -SourceDefinitionId 21 -TargetDefinitionId 22 -DaysValid 60 6>&1 | Out-Null
         $global:PERetentionCalls.Count | Should -Be 1
         $global:PERetentionCalls[0].Uri | Should -BeLike 'https://dev.azure.com/contoso/Platform/_apis/build/retention/leases?api-version=7.1'
         $body = $global:PERetentionCalls[0].Body | ConvertFrom-Json
@@ -98,14 +130,14 @@ Describe 'pipelines\scripts\New-ExportRetentionLease.ps1' {
         $env:SYSTEM_TEAMPROJECT = 'Platform'
         $env:SYSTEM_ACCESSTOKEN = 'token-not-logged'
         Mock Invoke-RestMethod { throw 'TF400813: not authorized' }
-        $out = @(& (Join-Path $script:Dir 'New-ExportRetentionLease.ps1') -PreProdRun 1 -DevRun 2 -PreProdDefinitionId 21 -DevDefinitionId 22 6>&1 | ForEach-Object { "$_" })
+        $out = @(& (Join-Path $script:Dir 'New-ExportRetentionLease.ps1') -SourceRun 1 -TargetRun 2 -SourceDefinitionId 21 -TargetDefinitionId 22 6>&1 | ForEach-Object { "$_" })
         ($out -join "`n") | Should -Match 'task\.logissue type=warning'
         ($out -join "`n") | Should -Not -Match 'token-not-logged'
     }
 
     It 'refuses a run id or a definition id that is not digits' {
-        { & (Join-Path $script:Dir 'New-ExportRetentionLease.ps1') -PreProdRun '12a' -DevRun 2 -PreProdDefinitionId 21 -DevDefinitionId 22 } | Should -Throw
-        { & (Join-Path $script:Dir 'New-ExportRetentionLease.ps1') -PreProdRun 1 -DevRun 2 -PreProdDefinitionId 'x' -DevDefinitionId 22 } | Should -Throw
+        { & (Join-Path $script:Dir 'New-ExportRetentionLease.ps1') -SourceRun '12a' -TargetRun 2 -SourceDefinitionId 21 -TargetDefinitionId 22 } | Should -Throw
+        { & (Join-Path $script:Dir 'New-ExportRetentionLease.ps1') -SourceRun 1 -TargetRun 2 -SourceDefinitionId 'x' -TargetDefinitionId 22 } | Should -Throw
     }
 }
 
@@ -133,6 +165,15 @@ Describe 'pipelines\scripts\Resolve-ExportPipelineIds.ps1' {
         $out | Should -Match 'variable=EXPORT_PREPROD_ID\]4'
         $out | Should -Match 'variable=EXPORT_DEV_ID\]3'
         $out | Should -Not -Match 'tok'
+    }
+
+    It 'with -SourceTenant and -TargetTenant also sets SOURCE_EXPORT_ID and TARGET_EXPORT_ID to the ids of those two tenants'' pipelines' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ value = @([pscustomobject]@{ id = 7; name = 'Prod' }) } } -ParameterFilter { $Uri -match 'name=Prod&' }
+        Mock Invoke-RestMethod { [pscustomobject]@{ value = @([pscustomobject]@{ id = 4; name = 'Pre' }) } } -ParameterFilter { $Uri -match 'name=Pre&' }
+        Mock Invoke-RestMethod { [pscustomobject]@{ value = @([pscustomobject]@{ id = 3; name = 'Dev' }) } } -ParameterFilter { $Uri -match 'name=Dev&' }
+        $out = @(& $script:Script -PreProdName 'Pre' -DevName 'Dev' -ProdName 'Prod' -Require 'Prod,PreProd' -SourceTenant Prod -TargetTenant PreProd) -join "`n"
+        $out | Should -Match 'variable=SOURCE_EXPORT_ID\]7'
+        $out | Should -Match 'variable=TARGET_EXPORT_ID\]4'
     }
 
     It 'sets EXPORT_PROD_ID when -ProdName is given' {

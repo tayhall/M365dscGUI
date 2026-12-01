@@ -16,12 +16,12 @@ BeforeAll {
     # Builds a world: two export folders, a list pinned to them, an output folder path that must stay empty when a guard stops the run.
     function New-World
     {
-        param ([string]$SourceLog = '', [string]$TargetLog = '', [datetime]$TargetExportedAt = [datetime]::UtcNow, [string]$Tenant = 'dev', [object[]]$Item, [switch]$WrongTargetFingerprint)
+        param ([string]$SourceLog = '', [string]$TargetLog = '', [datetime]$TargetExportedAt = [datetime]::UtcNow, [string]$Tenant = 'dev', [string]$SourceTenant = 'preprod', [object[]]$Item, [switch]$WrongTargetFingerprint)
         if (-not $Item) { $Item = @(@{ Action = 'Create'; ResourceType = 'AADGroup'; Key = 'Finance'; ExcludedProperties = @() }) }
         $source = New-ExportCopy 'entra.ps1' $SourceLog
         $target = New-ExportCopy 'entra-drift.ps1' $TargetLog
         $targetFp = if ($WrongTargetFingerprint) { 'f' * 64 } else { Get-PEExportFingerprint -Path $target }
-        $list = New-PEApprovedList -Tenant $Tenant -ApprovedBy 'andrew' -ModuleVersion '2.26.1104.1' -Item $Item `
+        $list = New-PEApprovedList -Tenant $Tenant -SourceTenant $SourceTenant -ApprovedBy 'andrew' -ModuleVersion '2.26.1104.1' -Item $Item `
             -Source @{ Run = '101'; ExportedAt = '2026-11-03T10:00:00Z'; Fingerprint = (Get-PEExportFingerprint -Path $source) } `
             -Target @{ Run = '102'; ExportedAt = $TargetExportedAt.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); Fingerprint = $targetFp }
         $listPath = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-ab-list-' + [guid]::NewGuid().ToString('N') + '.json')
@@ -30,9 +30,9 @@ BeforeAll {
     }
     function Invoke-Build
     {
-        param ($World, [int]$MaxAgeDays = 7)
+        param ($World, [int]$MaxAgeDays = 7, [hashtable]$Extra = @{})
         $messages = & $script:Tool -ListPath $World.ListPath -SourceExportPath $World.Source -TargetExportPath $World.Target `
-            -TargetTenantDomain 'contoso-dev.onmicrosoft.com' -OutputPath $World.Out -MaxAgeDays $MaxAgeDays -NoCompile 6>&1 3>$null
+            -TargetTenantDomain 'contoso-dev.onmicrosoft.com' -OutputPath $World.Out -MaxAgeDays $MaxAgeDays -NoCompile @Extra 6>&1 3>$null
         @($messages | ForEach-Object { "$_" })
     }
     function Assert-Stopped
@@ -82,6 +82,31 @@ Describe 'tools\Invoke-PEApprovedBuild.ps1 run-level guards' {
     It 'stops when the list is for another tenant than the one this pipeline applies to' {
         $w = New-World -Tenant 'contoso'
         Assert-Stopped { Invoke-Build $w } "tenant 'contoso'" $w
+    }
+
+    It 'applies to whichever tenant it is told to: a list for preprod is refused for dev and built with -ExpectedTenant preprod' {
+        $w = New-World -Tenant 'preprod' -SourceTenant 'prod'
+        Assert-Stopped { Invoke-Build $w } "tenant 'preprod'" $w
+        $w2 = New-World -Tenant 'preprod' -SourceTenant 'prod'
+        { Invoke-Build $w2 -Extra @{ ExpectedTenant = 'preprod'; ExpectedSourceTenant = 'prod' } } | Should -Not -Throw
+    }
+
+    It 'stops when the list''s source export is of another tenant than the one given as the source' {
+        $w = New-World -Tenant 'preprod' -SourceTenant 'dev'
+        Assert-Stopped { Invoke-Build $w -Extra @{ ExpectedTenant = 'preprod'; ExpectedSourceTenant = 'prod' } } "source export is of tenant 'dev'" $w
+    }
+
+    It 'an old list with no SourceTenant counts as PreProd''s' {
+        $w = New-World
+        $j = Get-Content $w.ListPath -Raw | ConvertFrom-Json -DateKind String
+        $j.PSObject.Properties.Remove('SourceTenant')
+        [System.IO.File]::WriteAllText($w.ListPath, ($j | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+        { Invoke-Build $w -Extra @{ ExpectedSourceTenant = 'preprod' } } | Should -Not -Throw
+        $w2 = New-World
+        $j2 = Get-Content $w2.ListPath -Raw | ConvertFrom-Json -DateKind String
+        $j2.PSObject.Properties.Remove('SourceTenant')
+        [System.IO.File]::WriteAllText($w2.ListPath, ($j2 | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+        Assert-Stopped { Invoke-Build $w2 -Extra @{ ExpectedSourceTenant = 'prod' } } "source export is of tenant 'preprod'" $w2
     }
 }
 

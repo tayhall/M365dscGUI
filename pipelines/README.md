@@ -90,13 +90,12 @@ branch and the folder, not who reviewed the change.
 Prod, a **workload** picker (Full or one workload, as in the export pipelines) and the optional `fromVersion` / `toVersion` (`latest`, the default, = the latest successful export of that series; Azure DevOps disables Run for an empty text parameter, so the fields are never empty; or a name such as `v9`). The workload picks the export series of both tenants (`Dev-AAD`, `PreProd-AAD`, ...), so the versions are that series' numbers; with one workload only that workload counts as complete, and PreProd to Dev builds the MOFs and the approvable report for that workload alone. The same tenant on both sides stops the run before anything is looked up;
 for two exports of one tenant use Tenant changes. The exports are found by the names in the settings (`ExportPreProdPipeline`, `ExportDevPipeline`, `ExportProdPipeline`), no ids. Only the export pipelines of the tenants you pick have to exist: a missing pipeline of a tenant this run does not use only warns (Compare and Tenant changes). The Apply pipelines still need both PreProd and Dev.
 
-| From to To | MOF files, Changes/Removals | `drift-report.html` | `approved.json` and Apply |
-| --- | --- | --- | --- |
-| PreProd to Dev | yes, as before | with selection | yes |
-| any other pair | no | read-only (no selection; every item says why) | no |
+Any pair works, in either direction (Prod to Dev, Prod to PreProd, PreProd to Dev, Dev to PreProd, ...). **To** is the tenant that is brought in line with **From**, so its
+config file (`pipelines\config\<To>.psd1`) needs `WriterAppId` and its Key Vault holds the Writer certificate (`<ShortName>-Cert-Writer` or `WriterCertSecret`); the Compare step
+runs on the To tenant's service connection. Every pair builds the MOF files and an approvable `drift-report.html` (tick items, download `approved.json`). `summary.json` names
+`SourceTenant`, `TargetTenant` and the two export run ids. The approval gate for writing to a tenant is an Azure DevOps environment on its apply pipeline.
 
-Nothing can be applied to PreProd or Prod (they have a Reader app only), and the approved apply expects PreProd as the source, so Prod to Dev is a read-only report for now. `summary.json` of a read-only run
-names `SourceTenant`, `TargetTenant` and the two run ids.
+Applying is still Dev-only for now: `Apply-Dev` and `Apply-Approved-Dev` refuse a run whose target is not Dev, before anything connects. Applying to PreProd and Prod is the next step.
 
 **Prod is optional.** Set `ProdServiceConnection` (and, if the pipeline is named differently, `ExportProdPipeline`, default `M365DSC - Export Prod tenant`) in `pipeline.settings.psd1`, fill in
 `pipelines\config\Prod.psd1` (a Reader app, like PreProd), generate the YAML and create the `Export-Prod` pipeline. Without `ProdServiceConnection` there is no Prod anywhere: no `Export-Prod.yaml`, and Prod is not offered in the Compare

@@ -45,6 +45,17 @@ Describe 'pipelines\scripts\Invoke-PipelineApply.ps1 tenant check' {
         $out | Should -Match 'THROWN: .*read-only comparison \(Prod to Dev\).*Nothing was applied'
     }
 
+    It 'refuses a compare run that brings another tenant in line, before anything is connected' {
+        $out = (Invoke-Apply (New-Report @{ SourceTenant = 'Dev'; TargetTenant = 'PreProd' })) -join "`n"
+        $out | Should -Match 'THROWN: .*brings PreProd in line with Dev.*applies to Dev.*Nothing was applied'
+        $out | Should -Not -Match 'thumbprint'
+    }
+
+    It 'takes a compare run whose target is Dev from any source' {
+        $out = (Invoke-Apply (New-Report @{ SourceTenant = 'Prod'; TargetTenant = 'Dev' })) -join "`n"
+        $out | Should -Match 'No valid certificate thumbprint'
+    }
+
     It 'takes a compare report that has no Tenant, as before' {
         $out = (Invoke-Apply (New-Report @{})) -join "`n"
         $out | Should -Match 'No valid certificate thumbprint'

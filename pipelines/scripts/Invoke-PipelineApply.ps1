@@ -45,6 +45,11 @@ if ($summary.PSObject.Properties.Name -contains 'ReadOnly' -and $summary.ReadOnl
 {
     throw "This compare run is a read-only comparison ($($summary.SourceTenant) to $($summary.TargetTenant)) and cannot be applied. Pick a PreProd-to-Dev compare run. Nothing was applied."
 }
+# A compare run can now target any tenant; this pipeline only applies to Dev, so another target is refused before anything connects.
+if ($summary.PSObject.Properties.Name -contains 'TargetTenant' -and [string]$summary.TargetTenant -cne 'Dev')
+{
+    throw "This compare run brings $($summary.TargetTenant) in line with $($summary.SourceTenant), but this pipeline applies to Dev. Nothing was applied."
+}
 # This pipeline applies to Dev and nothing else. A tenant-changes report says which tenant it was made for: another tenant's is refused
 # before anything connects. A compare report has no Tenant (it is always Dev's); -RequireTenant is for the tenant-changes source.
 if ($summary.PSObject.Properties.Name -contains 'Tenant')

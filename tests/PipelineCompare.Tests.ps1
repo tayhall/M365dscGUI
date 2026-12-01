@@ -8,8 +8,8 @@ BeforeAll {
         New-Item -ItemType Directory -Path (Join-Path $dir 'config') | Out-Null
         $config = @{
             Dev     = "@{ TenantDomain = 'dev.onmicrosoft.com'; OrganizationName = 'dev.onmicrosoft.com'; KeyVault = 'dev-vault'; ShortName = 'dev'; ReaderAppId = '11111111-2222-3333-4444-555555555551'; WriterAppId = '11111111-2222-3333-4444-555555555552' }"
-            PreProd = "@{ TenantDomain = 'preprod.onmicrosoft.com'; KeyVault = 'pre-vault'; ShortName = 'pre'; ReaderAppId = '11111111-2222-3333-4444-555555555553' }"
-            Prod    = "@{ TenantDomain = 'prod.onmicrosoft.com'; KeyVault = 'prod-vault'; ShortName = 'prod'; ReaderAppId = '11111111-2222-3333-4444-555555555554' }"
+            PreProd = "@{ TenantDomain = 'preprod.onmicrosoft.com'; KeyVault = 'pre-vault'; ShortName = 'pre'; ReaderAppId = '11111111-2222-3333-4444-555555555553'; WriterAppId = '11111111-2222-3333-4444-555555555563' }"
+            Prod    = "@{ TenantDomain = 'prod.onmicrosoft.com'; KeyVault = 'prod-vault'; ShortName = 'prod'; ReaderAppId = '11111111-2222-3333-4444-555555555554'; WriterAppId = '11111111-2222-3333-4444-555555555564' }"
         }
         foreach ($name in $config.Keys) { Set-Content (Join-Path $dir "config\$name.psd1") -Value $config[$name] }
         $record = '$args -join " " | Set-Content (Join-Path $PSScriptRoot ($MyInvocation.MyCommand.Name + ".args"))'
@@ -45,15 +45,20 @@ Describe 'pipelines\scripts\Invoke-PipelineCompare.ps1 source and target tenant'
         (Get-Args $rig 'report') | Should -Not -Match 'ReadOnlyReason'
     }
 
-    It 'Prod to PreProd reads no certificate, runs no MOF compare, and builds a read-only report with its own summary' {
+    It 'Prod to PreProd reads the target''s Writer certificate, compiles, and builds an approvable report with its own summary' {
         $rig = New-Rig
         $out = Invoke-Compare $rig @{ SourceTenant = 'Prod'; TargetTenant = 'PreProd' }
-        (Get-Args $rig 'connect') | Should -BeNullOrEmpty
-        (Get-Args $rig 'compare') | Should -BeNullOrEmpty
+        (Get-Args $rig 'connect') | Should -Match '-Environment PreProd -Role Writer -ThumbprintOnly'
+        $compare = Get-Args $rig 'compare'
+        $compare | Should -Match '-Compile'
+        $compare | Should -Match '-TargetTenantDomain preprod\.onmicrosoft\.com'
+        $compare | Should -Match '-ApplicationId 11111111-2222-3333-4444-555555555563'
+        $compare | Should -Match '-OrganizationName preprod\.onmicrosoft\.com'
         $report = Get-Args $rig 'report'
-        $report | Should -Match '-ReadOnlyReason Read-only comparison'
+        $report | Should -Not -Match 'ReadOnlyReason'
         $report | Should -Match '-SourceLabel Prod'
         $report | Should -Match '-TargetLabel PreProd'
+        $report | Should -Match '-Tenant preprod'
         $report | Should -Match '-TargetTenantDomain preprod\.onmicrosoft\.com'
         $summary = Get-Content (Join-Path $out 'summary.json') -Raw | ConvertFrom-Json
         $summary.SourceTenant | Should -Be 'Prod'
@@ -62,25 +67,33 @@ Describe 'pipelines\scripts\Invoke-PipelineCompare.ps1 source and target tenant'
         $summary.TargetExportRun | Should -Be '102'
     }
 
-    It 'Prod to Dev is read-only too: no Writer certificate and no MOF compare' {
+    It 'Prod to Dev is approvable like any other pair: Dev''s Writer certificate, MOFs, a report without a read-only reason' {
         $rig = New-Rig
         $null = Invoke-Compare $rig @{ SourceTenant = 'Prod'; TargetTenant = 'Dev' }
-        (Get-Args $rig 'connect') | Should -BeNullOrEmpty
+        (Get-Args $rig 'connect') | Should -Match '-Environment Dev -Role Writer'
+        (Get-Args $rig 'compare') | Should -Match '-Compile'
+        (Get-Args $rig 'report') | Should -Not -Match 'ReadOnlyReason'
+        (Get-Args $rig 'report') | Should -Match '-SourceLabel Prod -TargetLabel Dev'
+    }
+
+    It 'Dev to PreProd works the other way round (promote)' {
+        $rig = New-Rig
+        $null = Invoke-Compare $rig @{ SourceTenant = 'Dev'; TargetTenant = 'PreProd' }
+        (Get-Args $rig 'connect') | Should -Match '-Environment PreProd -Role Writer'
+        (Get-Args $rig 'report') | Should -Match '-SourceLabel Dev -TargetLabel PreProd'
+    }
+
+    It 'a target whose config has no Writer app stops before anything is compared, and says so' {
+        $rig = New-Rig
+        Set-Content (Join-Path $rig 'config\Prod.psd1') -Value "@{ TenantDomain = 'prod.onmicrosoft.com'; KeyVault = 'prod-vault'; ShortName = 'prod'; ReaderAppId = '11111111-2222-3333-4444-555555555554' }"
+        { Invoke-Compare $rig @{ SourceTenant = 'Dev'; TargetTenant = 'Prod' } } | Should -Throw '*WriterAppId is missing*'
         (Get-Args $rig 'compare') | Should -BeNullOrEmpty
-        (Get-Args $rig 'report') | Should -Match 'ReadOnlyReason'
     }
 
     It 'with -Workload AAD only AAD is complete, in the compare, the report and the summary (PreProd to Dev)' {
         $rig = New-Rig
         $out = Invoke-Compare $rig @{ Workload = 'AAD' }
         (Get-Args $rig 'compare') | Should -Match '-CompleteWorkload AAD\b(?!,)'
-        (Get-Args $rig 'report') | Should -Match '-CompleteWorkload AAD\b(?!,)'
-        (Get-Content (Join-Path $out 'summary.json') -Raw | ConvertFrom-Json).Workload | Should -Be 'AAD'
-    }
-
-    It 'with -Workload AAD the read-only report is complete for AAD only and the summary names the workload' {
-        $rig = New-Rig
-        $out = Invoke-Compare $rig @{ SourceTenant = 'Prod'; TargetTenant = 'PreProd'; Workload = 'AAD' }
         (Get-Args $rig 'report') | Should -Match '-CompleteWorkload AAD\b(?!,)'
         (Get-Content (Join-Path $out 'summary.json') -Raw | ConvertFrom-Json).Workload | Should -Be 'AAD'
     }

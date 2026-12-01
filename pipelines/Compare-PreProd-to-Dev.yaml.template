@@ -40,17 +40,15 @@ parameters:
       - Combined
       - PerWorkload
 
-  - name: pools
-    displayName: 'Agent pool of each tenant (generated from the settings; leave as it is)'
-    type: object
-    default:
-      __POOL_MAP__
+# poolName: the agent pool of the tenant this run is for (a compile-time choice; YAML variables are not changed at queue time).
+variables:
+  __POOL_VARIABLE_TO__
 
 jobs:
   - job: CompareAndBuild
-    # The pool is chosen from the tenant (needs pwsh 7.6+ and local admin). It is a value looked up in the pools parameter (generated from the settings), not a conditional block: Azure DevOps refuses those in a pool.
+    # The pool is chosen from the tenant (needs pwsh 7.6+ and local admin): a pipeline variable set from the settings when the YAML is compiled, so it is not something a person queuing the run can change.
     pool:
-      name: ${{ parameters.pools[parameters.to] }}
+      name: ${{ variables.poolName }}
     steps:
       - checkout: self
 

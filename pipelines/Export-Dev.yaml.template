@@ -17,7 +17,7 @@ pool:
 
 jobs:
   - job: ExportDev
-    timeoutInMinutes: 180
+    timeoutInMinutes: 720
     steps:
       - checkout: self
 

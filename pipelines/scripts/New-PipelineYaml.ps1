@@ -128,25 +128,12 @@ function Get-TenantBranch
     if ($prodEnabled) { $lines += @("`${{ elseif eq(parameters.$Parameter, 'Prod') }}:", "  ${Key}: '$Prod'") }
     $lines
 }
-function Get-ApplyJobCall
-{
-    $targets = @([pscustomobject]@{ Name = 'Dev'; Pool = $values['Pool']; Environment = $values['DevEnvironment'] },
-                 [pscustomobject]@{ Name = 'PreProd'; Pool = $values['PreProdPool']; Environment = $values['PreProdEnvironment'] })
-    if ($prodEnabled) { $targets += [pscustomobject]@{ Name = 'Prod'; Pool = $values['ProdPool']; Environment = $values['ProdEnvironment'] } }
-    foreach ($t in $targets)
-    {
-        "- `${{ if eq(parameters.target, '$($t.Name)') }}:"
-        '  - template: Apply-Approved-Job.yaml'
-        '    parameters:'
-        "      pool: '$($t.Pool)'"
-        "      environment: '$($t.Environment)'"
-        '      target: ${{ parameters.target }}'
-        '      approvalFile: ${{ parameters.approvalFile }}'
-        '      mode: ${{ parameters.mode }}'
-        '      includeRemovals: ${{ parameters.includeRemovals }}'
-        '      maxAgeDays: ${{ parameters.maxAgeDays }}'
-    }
-}
+# The approved apply is one file per target (Apply-Approved-<Target>.yaml, from Apply-Approved.yaml.template), with the target's pool, approval
+# environment and service connection written in as literals (never run-time parameters, so the environment that carries the approval cannot
+# be changed by whoever queues the run). Prod only when it is set up.
+$applyTargets = @([pscustomobject]@{ Name = 'Dev'; Pool = $values['Pool']; Environment = $values['DevEnvironment']; Connection = $values['DevServiceConnection'] },
+                  [pscustomobject]@{ Name = 'PreProd'; Pool = $values['PreProdPool']; Environment = $values['PreProdEnvironment']; Connection = $values['PreProdServiceConnection'] })
+if ($prodEnabled) { $applyTargets += [pscustomobject]@{ Name = 'Prod'; Pool = $values['ProdPool']; Environment = $values['ProdEnvironment']; Connection = $values['ProdServiceConnection'] } }
 $expansions = [ordered]@{
     # The tenants a picker offers; Prod only when it is set up. The service connection of a Prod target (an elseif between Dev and the default).
     '__TENANT_CHOICES__'               = @('- Dev', '- PreProd') + @($(if ($prodEnabled) { '- Prod' }))
@@ -155,10 +142,6 @@ $expansions = [ordered]@{
     # The pool of the tenant a run is for, as a pipeline variable named poolName (Compare: the To tenant; Tenant changes: the tenant).
     '__POOL_VARIABLE_TO__'             = @(Get-TenantBranch 'to' 'poolName' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
     '__POOL_VARIABLE_TENANT__'         = @(Get-TenantBranch 'tenant' 'poolName' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
-    # The approved apply: one job-template call per target, the pool and the approval environment as literals (never run-time parameters, so the
-    # environment that carries the approval cannot be changed by whoever queues the run).
-    '__APPLY_JOB_CALLS__'              = @(Get-ApplyJobCall)
-    '__CONNECTION_BRANCHES_TARGET__'   = @(Get-TenantBranch 'target' 'azureSubscription' $values['DevServiceConnection'] $values['PreProdServiceConnection'] $values['ProdServiceConnection'])
     '__WORKLOAD_CHOICES__'             =@('- Full') + @($workloadList | ForEach-Object { "- $($_.Prefix)" })
     '__AZ_POWERSHELL_VERSION__'        = @($(if ($azVersion) { 'azurePowerShellVersion: OtherVersion'; "preferredAzurePowerShellVersion: '$azVersion'" } else { 'azurePowerShellVersion: LatestVersion' }))
 }
@@ -174,27 +157,42 @@ foreach ($file in $sources)
 {
     # Export-Prod is written only when Prod is set up.
     if ($file.Name -eq 'Export-Prod.yaml.template' -and -not $prodEnabled) { continue }
-    $text = [IO.File]::ReadAllText($file.FullName)
-    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    foreach ($token in $expansions.Keys)
+    # One output per target for the approved apply (Apply-Approved-Dev.yaml, ...); every other template gives one file.
+    $outputs = if ($file.Name -eq 'Apply-Approved.yaml.template')
     {
-        # The whole token line becomes the expanded lines, each with the token line's own indentation.
-        $lines = $expansions[$token]
-        $text = [regex]::Replace($text, "(?m)^([ 	]*)$token[ 	]*(?=?$)", { param ($m) ($lines | ForEach-Object { $m.Groups[1].Value + $_ }) -join $eol })
+        @($applyTargets | ForEach-Object {
+                [pscustomobject]@{
+                    Name   = 'Apply-Approved-' + $_.Name + '.yaml'
+                    Tokens = @{ '__APPLY_TARGET_SLUG__' = $_.Name.ToLowerInvariant(); '__APPLY_TARGET__' = $_.Name; '__APPLY_POOL__' = $_.Pool; '__APPLY_ENVIRONMENT__' = $_.Environment; '__APPLY_CONNECTION__' = $_.Connection }
+                }
+            })
     }
-    foreach ($name in $tokens.Keys) { if ($values.ContainsKey($name)) { $text = $text.Replace($tokens[$name], $values[$name]) } }
-    foreach ($token in $prodTokens.Keys) { $text = $text.Replace($token, $prodTokens[$token]) }
-    $left = [regex]::Matches($text, '__[A-Z][A-Z_]*__') | ForEach-Object { $_.Value } | Sort-Object -Unique
-    if ($left)
+    else { @([pscustomobject]@{ Name = ($file.Name -replace '\.template$', ''); Tokens = @{} }) }
+    foreach ($output in $outputs)
     {
-        # One template that cannot be filled does not stop the others from being written; the problems are reported at the end.
-        $failed += "$($file.Name) still has token(s) $($left -join ', '): add them to the token table in this script."
-        continue
+        $text = [IO.File]::ReadAllText($file.FullName)
+        $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+        foreach ($token in $expansions.Keys)
+        {
+            # The whole token line becomes the expanded lines, each with the token line's own indentation.
+            $lines = $expansions[$token]
+            $text = [regex]::Replace($text, "(?m)^([ 	]*)$token[ 	]*(?=\r?$)", { param ($m) ($lines | ForEach-Object { $m.Groups[1].Value + $_ }) -join $eol })
+        }
+        # The longer token first: __APPLY_TARGET__ is also the start of __APPLY_TARGET_SLUG__.
+        foreach ($token in @($output.Tokens.Keys | Sort-Object Length -Descending)) { $text = $text.Replace($token, [string]($output.Tokens[$token] -replace "'", "''")) }
+        foreach ($name in $tokens.Keys) { if ($values.ContainsKey($name)) { $text = $text.Replace($tokens[$name], $values[$name]) } }
+        foreach ($token in $prodTokens.Keys) { $text = $text.Replace($token, $prodTokens[$token]) }
+        $left = [regex]::Matches($text, '__[A-Z][A-Z_]*__') | ForEach-Object { $_.Value } | Sort-Object -Unique
+        if ($left)
+        {
+            # One template that cannot be filled does not stop the others from being written; the problems are reported at the end.
+            $failed += "$($output.Name) (from $($file.Name)) still has token(s) $($left -join ', '): add them to the token table in this script."
+            continue
+        }
+        $text = "# Generated from $($file.Name) by scripts/New-PipelineYaml.ps1. Change the template or the settings and generate again, not this file.`n" + $text
+        [IO.File]::WriteAllText((Join-Path $OutputPath $output.Name), $text, [Text.UTF8Encoding]::new($false))
+        "wrote $($output.Name)"
     }
-    $targetName = $file.Name -replace '\.template$', ''
-    $text = "# Generated from $($file.Name) by scripts/New-PipelineYaml.ps1. Change the template or the settings and generate again, not this file.`n" + $text
-    [IO.File]::WriteAllText((Join-Path $OutputPath $targetName), $text, [Text.UTF8Encoding]::new($false))
-    "wrote $targetName"
 }
 if ($failed) { throw "Not written:`n  $($failed -join "`n  ")" }
 "Done: the pipeline YAML is in $OutputPath. Create the pipelines in Azure DevOps from these *.yaml files."

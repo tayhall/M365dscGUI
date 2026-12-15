@@ -1,6 +1,6 @@
 BeforeAll {
     $script:Protect = Join-Path $PSScriptRoot '..\pipelines\scripts\Protect-LogText.ps1'
-    $script:Scripts = 'Invoke-PipelineApply.ps1', 'Invoke-PipelineApprovedApply.ps1' | ForEach-Object { Join-Path $PSScriptRoot "..\pipelines\scripts\$_" }
+    $script:Scripts = @('Invoke-PipelineApprovedApply.ps1' | ForEach-Object { Join-Path $PSScriptRoot "..\pipelines\scripts\$_" })
 }
 
 Describe 'pipelines\scripts\Protect-LogText.ps1' {
@@ -44,9 +44,9 @@ Describe 'pipelines\scripts\Protect-LogText.ps1' {
     }
 }
 
-Describe 'the apply scripts log tenant and LCM text only through Protect-LogText' {
+Describe 'the apply script logs tenant and LCM text only through Protect-LogText' {
     It 'has no raw ResourceId, Error or LCM output in a log line of <Name>' -ForEach @(
-        @{ Name = 'Invoke-PipelineApply.ps1'; Index = 0 }, @{ Name = 'Invoke-PipelineApprovedApply.ps1'; Index = 1 }) {
+        @{ Name = 'Invoke-PipelineApprovedApply.ps1'; Index = 0 }) {
         $text = Get-Content -LiteralPath $script:Scripts[$Index] -Raw
         $text | Should -Match 'Protect-LogText\.ps1'
         $text | Should -Not -Match '\$\(\$_\.ResourceId\)'

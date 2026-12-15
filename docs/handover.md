@@ -470,7 +470,7 @@ Things to know:
 
 ## Approved apply (2026-11-03)
 
-What it is: `pipelines/Apply-Approved.yaml.template` (generated to `Apply-Approved.yaml`; it was `Apply-Approved-Dev` until the target became a parameter: recreate the ADO pipeline from the new file). It applies exactly the items of one approved list
+What it is: `pipelines/Apply-Approved.yaml.template`, generated to one file per target: `Apply-Approved-Dev.yaml`, `Apply-Approved-PreProd.yaml` and (when Prod is set up) `Apply-Approved-Prod.yaml` (since 2026-12-16; between 2026-12-02 and then it was one `Apply-Approved.yaml` with a `target` picker and a job template). It applies exactly the items of one approved list
 (`approvals/*.json`, made in `drift-report.html` and committed to the default branch) to the target tenant (Dev, PreProd or Prod) the list is for. Design: `docs/superpowers/specs/2026-11-03-approved-drift-apply-design.md`;
 plan: `docs/superpowers/plans/2026-11-03-approved-apply-pipeline.md` (tasks 1 to 8; the GUI half, `...-approved-apply-gui.md`, is still unbuilt).
 
@@ -519,11 +519,11 @@ One Compare pipeline with From and To pickers over Dev, PreProd and Prod; design
 
 - Compare: From is the reference, To is the tenant brought in line. Every pair gives an approvable `drift-report.html` (since 2026-12-02 without MOFs or a Writer app, see the last section); the To tenant's `pipelines\config\<To>.psd1` needs `WriterAppId` (the Exchange organization name defaults to its tenant domain) and its Key Vault the Writer certificate. `summary.json` has `SourceTenant`, `TargetTenant`, `SourceExportRun`, `TargetExportRun` (and the old `PreProdExportRun` / `DevExportRun` for `Apply-Dev`).
 - Approved list: new optional `SourceTenant` slug beside `Tenant` (the target). Absent = `preprod`, so old lists still read. The report embeds it (`Meta.SourceTenant`) and the page writes it. Same tenant on both sides is refused.
-- `Apply-Approved.yaml` has a `target` parameter; pool, service connection and approval environment are chosen from it at compile time (`New-PipelineYaml.ps1`, settings `PreProdPool`, `ProdPool`, `PreProdEnvironment`, `ProdEnvironment`). `Read-ApprovedList.ps1 -TargetTenant` refuses a list for another tenant; the export pipelines and artifacts come from the list's tenants.
+- Superseded: each `Apply-Approved-<Target>.yaml` has its target fixed; pool, service connection and approval environment are literals written by `New-PipelineYaml.ps1` (settings `PreProdPool`, `ProdPool`, `PreProdEnvironment`, `ProdEnvironment`). `Read-ApprovedList.ps1 -TargetTenant` refuses a list for another tenant; the export pipelines and artifacts come from the list's tenants.
 - Superseded by the last section: `Apply-Dev` is retired. Blueprint as a source or target is not built.
 - Not yet run in Azure DevOps. First runs: Compare Prod to Dev and PreProd to Dev, approve a few items, `Apply-Approved` target Dev in Test mode.
 
-- Pool and approval environment are never run-time parameters (a person queuing a run could change them and skip the Prod approval). Apply-Approved calls the job template `Apply-Approved-Job.yaml` once per target with the pool and environment as literals; Compare and Tenant changes set the pool through a compile-time `variables: poolName` block. Azure DevOps refuses `${{ if }}` blocks inside `pool:` itself. Not yet run in ADO.
+- Pool and approval environment are never run-time parameters (a person queuing a run could change them and skip the Prod approval). Each `Apply-Approved-<Target>.yaml` carries its own pool and environment as literals; Compare and Tenant changes set the pool through a compile-time `variables: poolName` block. Azure DevOps refuses `${{ if }}` blocks inside `pool:` itself. Not yet run in ADO.
 
 ## Read-only Compare, Apply-Dev retired (2026-12-02)
 

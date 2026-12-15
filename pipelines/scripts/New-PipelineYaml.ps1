@@ -41,6 +41,10 @@ $tokens = [ordered]@{
     ComparePipeline         = '__COMPARE_PIPELINE__'
     TenantChangesPipeline   = '__TENANT_CHANGES_PIPELINE__'
     DefaultBranch           = '__DEFAULT_BRANCH__'
+    # Optional: the branch each approved apply runs from and reads its list from (left out, DefaultBranch). Used only by Apply-Approved-<Target>.yaml.
+    DevBranch               = '__DEV_BRANCH__'
+    PreProdBranch           = '__PREPROD_BRANCH__'
+    ProdBranch              = '__PROD_BRANCH__'
 }
 $defaults = @{
     RepoFolder            = 'M365dscGUI'
@@ -91,6 +95,8 @@ foreach ($name in $tokens.Keys)
     if ($name -in 'ProdServiceConnection', 'ExportProdPipeline', 'ProdEnvironment' -and -not $prodEnabled) { continue }
     # The tenant pools fall back to Pool.
     if ($name -in 'PreProdPool', 'ProdPool' -and -not ($settings.ContainsKey($name) -and -not [string]::IsNullOrWhiteSpace([string]$settings[$name]))) { $settings[$name] = [string]$settings['Pool'] }
+    # The per-target branches fall back to DefaultBranch.
+    if ($name -in 'DevBranch', 'PreProdBranch', 'ProdBranch' -and -not ($settings.ContainsKey($name) -and -not [string]::IsNullOrWhiteSpace([string]$settings[$name]))) { $settings[$name] = if ($settings.ContainsKey('DefaultBranch')) { [string]$settings['DefaultBranch'] } else { $defaults['DefaultBranch'] } }
     $value = if ($settings.ContainsKey($name)) { [string]$settings[$name] } else { [string]$defaults[$name] }
     if (-not $value) { $problems += "$name is missing"; continue }
     if ($value -match 'CHANGE-ME') { $problems += "$name still has the example value (CHANGE-ME)"; continue }
@@ -98,7 +104,7 @@ foreach ($name in $tokens.Keys)
     # The folder of this project inside the repo, with forward slashes ('.' when the project is at the repo root): no '..', no drive or leading slash.
     if ($name -eq 'RepoFolder' -and $value -cnotmatch '\A(\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)\z') { $problems += "$name must be a folder path such as M365dscGUI or tools/M365dscGUI (forward slashes), or . for the repo root"; continue }
     # The branch is a plain branch name (it ends up in a command line).
-    if ($name -eq 'DefaultBranch' -and $value -cnotmatch '\A[A-Za-z0-9._/-]{1,100}\z') { $problems += "$name must be a branch name such as main"; continue }
+    if ($name -in 'DefaultBranch', 'DevBranch', 'PreProdBranch', 'ProdBranch' -and $value -cnotmatch '\A[A-Za-z0-9._/-]{1,100}\z') { $problems += "$name must be a branch name such as main"; continue }
     # The value goes inside a single-quoted YAML string.
     $values[$name] = $value -replace "'", "''"
 }
@@ -131,9 +137,10 @@ function Get-TenantBranch
 # The approved apply is one file per target (Apply-Approved-<Target>.yaml, from Apply-Approved.yaml.template), with the target's pool, approval
 # environment and service connection written in as literals (never run-time parameters, so the environment that carries the approval cannot
 # be changed by whoever queues the run). Prod only when it is set up.
-$applyTargets = @([pscustomobject]@{ Name = 'Dev'; Pool = $values['Pool']; Environment = $values['DevEnvironment']; Connection = $values['DevServiceConnection'] },
-                  [pscustomobject]@{ Name = 'PreProd'; Pool = $values['PreProdPool']; Environment = $values['PreProdEnvironment']; Connection = $values['PreProdServiceConnection'] })
-if ($prodEnabled) { $applyTargets += [pscustomobject]@{ Name = 'Prod'; Pool = $values['ProdPool']; Environment = $values['ProdEnvironment']; Connection = $values['ProdServiceConnection'] } }
+function Get-BranchOf ([string]$Setting) { if ($values[$Setting]) { $values[$Setting] } else { $values['DefaultBranch'] } }
+$applyTargets = @([pscustomobject]@{ Name = 'Dev'; Branch = Get-BranchOf 'DevBranch'; Pool = $values['Pool']; Environment = $values['DevEnvironment']; Connection = $values['DevServiceConnection'] },
+                  [pscustomobject]@{ Name = 'PreProd'; Branch = Get-BranchOf 'PreProdBranch'; Pool = $values['PreProdPool']; Environment = $values['PreProdEnvironment']; Connection = $values['PreProdServiceConnection'] })
+if ($prodEnabled) { $applyTargets += [pscustomobject]@{ Name = 'Prod'; Branch = Get-BranchOf 'ProdBranch'; Pool = $values['ProdPool']; Environment = $values['ProdEnvironment']; Connection = $values['ProdServiceConnection'] } }
 $expansions = [ordered]@{
     # The tenants a picker offers; Prod only when it is set up. The service connection of a Prod target (an elseif between Dev and the default).
     '__TENANT_CHOICES__'               = @('- Dev', '- PreProd') + @($(if ($prodEnabled) { '- Prod' }))
@@ -163,7 +170,7 @@ foreach ($file in $sources)
         @($applyTargets | ForEach-Object {
                 [pscustomobject]@{
                     Name   = 'Apply-Approved-' + $_.Name + '.yaml'
-                    Tokens = @{ '__APPLY_TARGET_SLUG__' = $_.Name.ToLowerInvariant(); '__APPLY_TARGET__' = $_.Name; '__APPLY_POOL__' = $_.Pool; '__APPLY_ENVIRONMENT__' = $_.Environment; '__APPLY_CONNECTION__' = $_.Connection }
+                    Tokens = @{ '__APPLY_TARGET_SLUG__' = $_.Name.ToLowerInvariant(); '__APPLY_TARGET__' = $_.Name; '__APPLY_BRANCH__' = $_.Branch; '__APPLY_POOL__' = $_.Pool; '__APPLY_ENVIRONMENT__' = $_.Environment; '__APPLY_CONNECTION__' = $_.Connection }
                 }
             })
     }

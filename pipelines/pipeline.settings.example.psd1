@@ -26,4 +26,9 @@
     # name az_15.2.0 in a working run's log). Left out, the task uses the newest on the agent, which can differ between agents.
     # AzurePowerShellVersion = '15.2.0'
     DefaultBranch           = 'main'
+    # Optional: a branch of its own for each approved apply (Apply-Approved-<Target>.yaml), where its list must be merged and from where it
+    # must be run. Left out, DefaultBranch. The exports and the pin bump always use DefaultBranch.
+    # DevBranch     = 'develop'
+    # PreProdBranch = 'preprod'
+    # ProdBranch    = 'main'
 }

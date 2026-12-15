@@ -412,6 +412,19 @@ Describe 'the approved apply: one pipeline per target tenant' {
         }
     }
 
+    It 'each target runs from its own branch, falling back to DefaultBranch, and the other pipelines keep DefaultBranch' {
+        $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod'; DefaultBranch = 'main'; DevBranch = 'develop'; PreProdBranch = 'preprod' })
+        $dev = Get-ApplyText $out 'Dev'
+        ([regex]::Matches($dev, "-DefaultBranch 'develop'")).Count | Should -Be 2
+        (Get-ApplyText $out 'PreProd') | Should -Match "-DefaultBranch 'preprod'"
+        (Get-ApplyText $out 'Prod') | Should -Match "-DefaultBranch 'main'"
+        (Get-Content (Join-Path $out 'Bump-Dsc-Pin.yaml') -Raw) | Should -Match "PE_DEFAULT_BRANCH: 'main'"
+    }
+
+    It 'refuses a branch name that is not a plain branch name' {
+        { New-Yaml (New-Settings -Extra @{ DevBranch = "x'; evil" }) } | Should -Throw
+    }
+
     It 'without Prod set up there is no Prod apply file' {
         $out = New-Yaml (New-Settings)
         Test-Path (Join-Path $out 'Apply-Approved-Prod.yaml') | Should -BeFalse

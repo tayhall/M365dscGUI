@@ -58,7 +58,7 @@ A manual run of `Invoke-PipelineCompare.ps1` without numeric `-PreProdRun` / `-D
    finds what is already in the desired state (`NoActionRequired`), because the exported Dev the list was reviewed against does not know what a
    first run already did. An item is only `Applied` when the LCM reports its resource (`[Type]Name`) in the desired state; if it does not, the item
    is `Failed` with that reason, never silently green.
-Settings: optionally `DefaultBranch` in `pipeline.settings.psd1`. No pipeline ids are needed: a first step finds the two export pipelines by the names in the settings
+Settings: optionally `DefaultBranch` in `pipeline.settings.psd1`, and `DevBranch`, `PreProdBranch` and `ProdBranch` to give each `Apply-Approved-<Target>` its own branch (the one its list must be merged to and the run must be on; left out, `DefaultBranch`). No pipeline ids are needed: a first step finds the two export pipelines by the names in the settings
 (`Resolve-ExportPipelineIds.ps1`, using the build service identity's View build definition permission). In Azure DevOps, a branch policy that requires a pull request review on `approvals/` is recommended: the pipeline checks the
 branch and the folder, not who reviewed the change.
 

@@ -52,7 +52,7 @@ jobs:
             # SOURCE_RUN, TARGET_RUN, SOURCE_ARTIFACT and TARGET_ARTIFACT (the two export runs the list names, and whose they are).
             - pwsh: |
                 & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Read-ApprovedList.ps1' `
-                    -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) -TargetTenant $env:PE_TARGET -DefaultBranch '__DEFAULT_BRANCH__'
+                    -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) -TargetTenant $env:PE_TARGET -DefaultBranch '__APPLY_BRANCH__'
               displayName: Check the approved list and find its export runs
               env:
                 PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
@@ -118,7 +118,7 @@ jobs:
                       -SourceExportPath '$(Pipeline.Workspace)/sourceExport' -TargetExportPath '$(Pipeline.Workspace)/targetExport' `
                       -OutputPath '$(Build.ArtifactStagingDirectory)/apply' `
                       -Mode '${{ parameters.mode }}' -IncludeRemovals '${{ parameters.includeRemovals }}' -MaxAgeDays ${{ parameters.maxAgeDays }} `
-                      -DefaultBranch '__DEFAULT_BRANCH__'
+                      -DefaultBranch '__APPLY_BRANCH__'
               env:
                 PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
 

@@ -42,10 +42,22 @@ function New-PERectifyPlanSafe
         try
         {
             $plans = @(New-PERectifyPlan -Findings $group -Action $Action @arguments)
+            # A plan item is found by type (any case) and key (exact case first, then any case). Looked up in dictionaries: scanning the
+            # list once per finding is quadratic, which on thousands of findings costs minutes.
+            $exact = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+            $loose = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($candidate in $plans)
+            {
+                [void]$exact.TryAdd(([string]$candidate.ResourceType).ToLowerInvariant() + "`n" + [string]$candidate.Key, $candidate)
+                [void]$loose.TryAdd([string]$candidate.ResourceType + "`n" + [string]$candidate.Key, $candidate)
+            }
             foreach ($finding in $group)
             {
-                $plan = $plans | Where-Object { [string]$_.ResourceType -ieq [string]$finding.ResourceType -and [string]$_.Key -ceq [string]$finding.Key } | Select-Object -First 1
-                if ($null -eq $plan) { $plan = $plans | Where-Object { [string]$_.ResourceType -ieq [string]$finding.ResourceType -and [string]$_.Key -ieq [string]$finding.Key } | Select-Object -First 1 }
+                $plan = $null
+                if (-not $exact.TryGetValue(([string]$finding.ResourceType).ToLowerInvariant() + "`n" + [string]$finding.Key, [ref]$plan))
+                {
+                    [void]$loose.TryGetValue([string]$finding.ResourceType + "`n" + [string]$finding.Key, [ref]$plan)
+                }
                 if ($null -eq $plan) { $refused[$finding] = 'The engine returned no plan item for it.' } else { $planned[$finding] = $plan }
             }
         }

@@ -96,7 +96,9 @@ function New-PEOfflineConfig
     $state.NotChecked = @(@($check.State.NotChecked | Where-Object { $null -ne $_ }) + $unread)
 
     $decisions = @(Get-PEDecision -Tenant $Tenant -DataRoot $root)
+    $stageWatch = [System.Diagnostics.Stopwatch]::StartNew()
     $findings = @(Compare-PEState -Blueprint $blueprint -Target $state -Decisions $decisions -WarningAction SilentlyContinue)
+    Write-PEProgress ("Compared the check with the blueprint again: {0} findings in {1:n0}s." -f $findings.Count, $stageWatch.Elapsed.TotalSeconds)
 
     $manual = [System.Collections.Generic.List[object]]::new()
     $addManual = {
@@ -139,30 +141,34 @@ function New-PEOfflineConfig
         }
     }
 
-    # One plan item per finding, so a finding New-PERectifyPlan refuses only loses itself. Removals carry the in-memory decisions.
+    # The findings of one action are planned together (New-PERectifyPlanSafe): every New-PERectifyPlan call indexes the whole source and
+    # blueprint, so one call per finding took about a second each (hours on a large export). A finding the engine refuses is found by
+    # halving the group and loses only itself. Removals carry the in-memory decisions.
     $removeDecisions = @($chosen | Where-Object Action -EQ 'Remove' | ForEach-Object {
             [pscustomobject]@{ Kind = 'Remove'; ResourceType = [string]$_.Finding.ResourceType; Key = [string]$_.Finding.Key; Property = $null; Value = $null; Reason = 'generated configuration (not stored)'; At = '2026-01-01T00:00:00.000Z' }
         })
-    $planArguments = @{ Source = $state; Blueprint = $blueprint; Decisions = $removeDecisions }
-    if ($registeredId) { $planArguments.ExpectedTenantId = $registeredId }
     $entries = [System.Collections.Generic.List[object]]::new()
     $sortedChosen = @(if ($chosen.Count) { Sort-PERevertEntry -Entry $chosen.ToArray() })
     Write-PEProgress "Planning $($sortedChosen.Count) changes ($(@($sortedChosen | Where-Object Action -In 'Create', 'Update').Count) create/update, $(@($sortedChosen | Where-Object Action -EQ 'Remove').Count) remove); $($manual.Count) need manual action."
-    $planned = 0
+    $planWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $planOf = [System.Collections.Generic.Dictionary[object, object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    $refusedOf = [System.Collections.Generic.Dictionary[object, string]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    foreach ($action in 'Create', 'Update', 'Remove')
+    {
+        $group = @($sortedChosen | Where-Object Action -EQ $action | ForEach-Object { $_.Finding })
+        if ($group.Count -eq 0) { continue }
+        $safe = New-PERectifyPlanSafe -Finding $group -Action $action -Source $state -Blueprint $blueprint -Decision $removeDecisions -ExpectedTenantId $registeredId
+        foreach ($item in $safe.Planned) { $planOf[$item.Finding] = $item.Plan }
+        foreach ($refusal in $safe.Refused) { $refusedOf[$refusal.Finding] = $refusal.Reason }
+        Write-PEProgress ("  planned {0} {1}: {2} items, {3} refused ({4:n0}s so far)" -f $action, $group.Count, @($safe.Planned).Count, @($safe.Refused).Count, $planWatch.Elapsed.TotalSeconds)
+    }
+    # In the dependency order of Sort-PERevertEntry, whatever the action.
     foreach ($entry in $sortedChosen)
     {
-        $planned++
-        if ($planned % 500 -eq 0) { Write-PEProgress "Planned $planned of $($sortedChosen.Count)..." }
-        try
-        {
-            $plan = @(New-PERectifyPlan -Findings @($entry.Finding) -Action $entry.Action @planArguments)
-            $entries.Add([pscustomobject]@{ Finding = $entry.Finding; Action = $entry.Action; Plan = $plan[0] })
-        }
-        catch
-        {
-            & $addManual $entry.Finding $entry.Action $_.Exception.Message
-        }
+        if ($planOf.ContainsKey($entry.Finding)) { $entries.Add([pscustomobject]@{ Finding = $entry.Finding; Action = $entry.Action; Plan = $planOf[$entry.Finding] }) }
+        else { & $addManual $entry.Finding $entry.Action $refusedOf[$entry.Finding] }
     }
+    Write-PEProgress ("Planned {0} of {1} in {2:n0}s." -f $entries.Count, $sortedChosen.Count, $planWatch.Elapsed.TotalSeconds)
 
     # ConvertTo-PEDscConfigSafe narrows a refused entry down by halving the list until it is alone; each refusal goes into Manual.
     $generate = {
@@ -175,6 +181,7 @@ function New-PEOfflineConfig
     $changes = $null
     $removals = $null
     $parts = [System.Collections.Generic.List[object]]::new()
+    $generateWatch = [System.Diagnostics.Stopwatch]::StartNew()
     if (-not $SplitByType)
     {
         $changes = & $generate @($entries | Where-Object Action -In 'Create', 'Update') 'PE_Changes'
@@ -226,6 +233,8 @@ function New-PEOfflineConfig
             }
         }
     }
+
+    Write-PEProgress ("Generated the configuration text in {0:n0}s ({1} manual)." -f $generateWatch.Elapsed.TotalSeconds, $manual.Count)
 
     # How to run it, in front of each file (comment lines only, so the text still parses as ConvertTo-PEDscConfig checked it).
     $version = Get-PEPinnedVersion -Name Microsoft365DSC

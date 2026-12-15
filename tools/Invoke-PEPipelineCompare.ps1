@@ -82,6 +82,7 @@ $workloadData = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot '..\
 Write-Step 'Reading the source and target exports.'
 $sourceState = New-PEStateFromExport -Path (Resolve-Path -LiteralPath $SourceExportPath).ProviderPath -WarningAction SilentlyContinue
 $targetState = New-PEStateFromExport -Path (Resolve-Path -LiteralPath $TargetExportPath).ProviderPath -AllowMissingLog -WarningAction SilentlyContinue
+Write-Step "Read the exports: $(@($sourceState.Records).Count) source records, $(@($targetState.Records).Count) target records."
 
 # Which workloads of the target export count as complete (reported here; Invoke-PEExportComparison applies the same rule).
 $present = @($targetState.Records | ForEach-Object { [string]$_.Workload } | Sort-Object -Unique)
@@ -128,6 +129,7 @@ function Invoke-ComparisonRun
         Add-Problem -Set $(if ($WorkloadPrefix) { $WorkloadPrefix } else { 'Combined' }) -Stage 'Generate' -Message $message
         $config = [pscustomobject]@{ Changes = $null; Removals = $null; Parts = @(); Manual = @() }
     }
+    Write-Step "Comparison '$Name': done."
     [pscustomobject]@{ Findings = $run.Findings; Config = $config }
 }
 
@@ -176,6 +178,7 @@ $findings | Where-Object { $_.Kind -ne 'Excluded' } | ForEach-Object {
     }
 } | Export-Csv -LiteralPath (Join-Path $OutputPath 'drift.csv') -NoTypeInformation -Encoding utf8
 ConvertTo-Json -InputObject @($full.Config.Manual) -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputPath 'Manual.json') -Encoding utf8
+Write-Step 'Wrote drift.json, drift.csv and Manual.json.'
 
 # Where the configurations go: one folder (Combined) or one per workload the source has records of, in the order of Workloads.psd1.
 $sets = [System.Collections.Generic.List[object]]::new()
@@ -277,3 +280,4 @@ if ($Compile)
 
 # The throwaway data folders hold copies of both exports; they are not an output.
 Remove-Item -LiteralPath $work -Recurse -Force
+Write-Step 'Comparison finished.'

@@ -56,6 +56,9 @@ param
 )
 
 $ErrorActionPreference = 'Stop'
+# The module writes timestamped progress lines (Write-PEProgress) for the long steps: a pipeline log is otherwise silent until they end.
+$env:PE_PROGRESS = '1'
+function Write-Step { param ([string]$Message) Write-Host ('[{0:HH:mm:ss}] {1}' -f [datetime]::Now, $Message) }
 Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
 
 foreach ($path in $SourceExportPath, $TargetExportPath)
@@ -70,6 +73,7 @@ if (Test-Path -LiteralPath $report) { throw "$report already exists; it is not o
 $work = Join-Path $OutputPath ('.report-work-' + [guid]::NewGuid().ToString('N'))
 try
 {
+    Write-Step 'Drift report: comparing the exports.'
     $comparison = Invoke-PEExportComparison -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath `
         -TargetTenantDomain $TargetTenantDomain -DataRoot $work -CompleteWorkload $CompleteWorkload -WarningAction SilentlyContinue
 
@@ -77,8 +81,11 @@ try
     $source = @{ Run = $SourceRun; ExportedAt = [string]$comparison.SourceState.Meta.ExportedAt; Fingerprint = (Get-PEExportFingerprint -Path $SourceExportPath) }
     $target = @{ Run = $TargetRun; ExportedAt = [string]$targetState.Meta.ExportedAt; Fingerprint = (Get-PEExportFingerprint -Path $TargetExportPath) }
 
+    Write-Step 'Drift report: asking the engine which items can be approved.'
     $data = Get-PEDriftReportData -Comparison $comparison -Tenant $Tenant -SourceTenant $SourceTenant -Source $source -Target $target -SourceLabel $SourceLabel -TargetLabel $TargetLabel -ReadOnlyReason $ReadOnlyReason
+    Write-Step 'Drift report: writing the HTML.'
     New-PEDriftReportHtml -Data $data -Path $report -Title "Drift report: $SourceLabel to $TargetLabel" | Out-Null
+    Write-Step 'Drift report: done.'
     $approvable = @($data.Items | Where-Object Approvable).Count
     "Drift report: $(@($data.Items).Count) items, $approvable approvable ($report)"
 }

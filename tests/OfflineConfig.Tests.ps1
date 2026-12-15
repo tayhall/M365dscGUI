@@ -251,6 +251,62 @@ Describe 'New-PEOfflineConfig without drift or without a blueprint of its own' {
     }
 }
 
+Describe 'New-PEOfflineConfig plans the findings of an action together' {
+    BeforeAll {
+        $script:Temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-offcfg-' + [guid]::NewGuid())
+        $own = @(1..30 | ForEach-Object { New-TestGroup "Missing $_" }) + @((New-TestGroup 'Sales' -Description 'one'))
+        $target = New-TestState -Records @((New-TestGroup 'Sales' -Description 'two'), (New-TestGroup 'Extra'))
+        Add-TestTenant -Root $script:Temp -Slug 'acme' -Offline -Own $own -Target $target
+        # Count the calls to New-PERectifyPlan (each one indexes the whole source and blueprint) and pass them on to the real one.
+        # The mock block does not run in the module's script scope, so the hooks are globals, removed again in AfterAll.
+        $global:PERealPlan = (Get-Module PolicyEngine).ExportedCommands['New-PERectifyPlan'].ScriptBlock
+        $global:PEPlanCalls = 0
+        Mock -ModuleName PolicyEngine New-PERectifyPlan { $global:PEPlanCalls++; & $global:PERealPlan @PesterBoundParameters }
+        $script:Result = New-PEOfflineConfig -Tenant 'acme' -DataRoot $script:Temp
+        $script:Calls = $global:PEPlanCalls
+    }
+
+    AfterAll {
+        Remove-Variable -Name PERealPlan, PEPlanCalls -Scope Global -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $script:Temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'asks the engine once per action, not once per finding (32 findings, 3 actions)' {
+        $script:Calls | Should -Be 3
+    }
+
+    It 'still puts every create and the update in Changes and the removal in Removals' {
+        $script:Result.Changes | Should -Match 'Resource instances: 31\.'
+        $script:Result.Removals | Should -Match 'Resource instances: 1\.'
+        @($script:Result.Manual).Count | Should -Be 0
+    }
+}
+
+Describe 'New-PEOfflineConfig when the engine refuses one finding of a group' {
+    BeforeAll {
+        $script:Temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-offcfg-' + [guid]::NewGuid())
+        # SC types are blocked for a revert (Data\RevertBlocked.psd1): New-PERectifyPlan refuses that one finding, not the others.
+        $blocked = [pscustomobject]@{ ResourceType = 'SCSensitivityLabel'; Key = 'Secret'; Workload = 'Security and Compliance'; Properties = [ordered]@{ Name = 'Secret'; Ensure = 'Present' } }
+        $own = @((New-TestGroup 'One'), (New-TestGroup 'Two'), $blocked, (New-TestGroup 'Three'))
+        $target = New-TestState -Records @((New-TestGroup 'Other'))
+        Add-TestTenant -Root $script:Temp -Slug 'acme' -Offline -Own $own -Target $target
+        $script:Result = New-PEOfflineConfig -Tenant 'acme' -DataRoot $script:Temp
+    }
+
+    AfterAll {
+        Remove-Item -LiteralPath $script:Temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'lists only the refused finding in Manual, with the engine''s reason, and generates the others' {
+        $manual = @($script:Result.Manual | Where-Object Key -EQ 'Secret')
+        $manual.Count | Should -Be 1
+        $manual[0].Action | Should -Be 'Create'
+        $manual[0].Reason | Should -BeLike '*Security and Compliance*'
+        $script:Result.Changes | Should -Match 'Resource instances: 3\.'
+        $script:Result.Changes | Should -Not -Match 'SCSensitivityLabel'
+    }
+}
+
 Describe 'New-PEOfflineConfig when the blueprint gained types after the check' -Tag 'Slow' {
     It 'plans nothing of a type the check never read, and still creates a missing item of a type it did read' {
         $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-offcfg-' + [guid]::NewGuid())

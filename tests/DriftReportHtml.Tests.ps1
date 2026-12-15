@@ -41,11 +41,24 @@ Describe 'New-PEDriftReportHtml' {
         $evil = '</script><img src=x onerror=alert(1)><!-- &'
         $path = New-PEDriftReportHtml -Data (New-TestData -Key $evil) -Path (New-OutPath)
         $html = [System.IO.File]::ReadAllText($path)
-        ([regex]::Matches($html, '(?i)<script\b')).Count | Should -Be 2
-        ([regex]::Matches($html, '(?i)</script>')).Count | Should -Be 2
+        ([regex]::Matches($html, '(?i)<script\b')).Count | Should -Be 3
+        ([regex]::Matches($html, '(?i)</script>')).Count | Should -Be 3
         $html | Should -Not -Match '(?i)<img src=x'
         $json = [regex]::Match($html, '(?s)<script type="application/json" id="report-data">(.*?)</script>').Groups[1].Value
         ($json | ConvertFrom-Json).Items[0].Key | Should -Be $evil
+    }
+
+    It 'embeds identical resources as a gzip block, apart from the page data' {
+        $data = New-TestData
+        $data | Add-Member Identical @([pscustomobject]@{ Id = 'Identical|AADGroup|Sales'; ResourceType = 'AADGroup'; Key = 'Sales'; Workload = 'Entra ID'; Props = @() })
+        $html = [System.IO.File]::ReadAllText((New-PEDriftReportHtml -Data $data -Path (New-OutPath)))
+        $b64 = [regex]::Match($html, '(?s)id="report-identical">(.*?)</script>').Groups[1].Value.Trim()
+        $ms = [System.IO.MemoryStream]::new([Convert]::FromBase64String($b64))
+        $gz = [System.IO.Compression.GZipStream]::new($ms, [System.IO.Compression.CompressionMode]::Decompress)
+        $text = [System.IO.StreamReader]::new($gz).ReadToEnd()
+        ($text | ConvertFrom-Json)[0].Key | Should -Be 'Sales'
+        $json = [regex]::Match($html, '(?s)<script type="application/json" id="report-data">(.*?)</script>').Groups[1].Value
+        $json | Should -Not -Match 'Identical\|AADGroup'
     }
 
     It 'escapes U+2028 and U+2029 in the data' {

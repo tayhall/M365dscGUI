@@ -5,7 +5,7 @@ function Get-PEDriftReportData
     Turns the findings of Invoke-PEExportComparison into the plain data the HTML drift report shows.
 
     .DESCRIPTION
-    Returns [pscustomobject]@{ Meta; Totals; Items }. An item is one open finding:
+    Returns [pscustomobject]@{ Meta; Totals; Types; Items; Identical }. An item is one open finding:
       Id            '<Action>|<ResourceType>|<Key>' for an actionable finding, '<Kind>|<ResourceType>|<Key>' for any other
       Action        Create (Missing in Dev), Update (Changed), Remove (only in Dev), or $null for every other kind
       Approvable    true only when New-PERectifyPlan accepts the finding (the engine's own rules), and, for a Remove, the
@@ -16,10 +16,12 @@ function Get-PEDriftReportData
       Props         every property of the record(s) behind the finding, for the single-resource view: @{ Property; Source; Target; State }
                     with display strings ($null where that side has no such property) and State different | excluded | same | ignored |
                     only-source | only-target ('ignored': both sides have it, the values look different, the engine does not compare it)
-    Types is the record count of each resource type on both sides (@{ ResourceType; Workload; Source; Target }) for the totals, and
+    Types is the record count of each resource type on both sides and how many of its resources are identical (@{ ResourceType; Workload; Source; Target; Identical }) for the totals, and
     Meta.WorkloadOrder the engine's workload order.
-    Resources that match are only counted (Totals.Matching), never listed. Totals.Create/Update/Remove count approvable items;
-    Totals.CannotApprove counts the other drift (Ambiguous, PossibleRename, refused by the engine); Totals.NotCompared counts the NotCompared items. Totals.Matching is the PreProd records without a finding.
+    Identical lists the resources that match (@{ Id; ResourceType; Key; Workload; Props }, the same Props as an item): the compared PreProd records with no
+    open finding. Totals counts resources: Matching = Identical, Missing / Different / OnlyTarget / Other (an Ambiguous or PossibleRename item) are the drift
+    items by kind and Total is their sum with Matching, so the numbers add up. Totals.Create/Update/Remove count the approvable items; Totals.CannotApprove
+    counts the drift items (of any kind) that cannot be approved; Totals.NotCompared counts the NotCompared items, which are not in Total.
     No comparison happens here: the findings are the engine's.
 
     Cost: every New-PERectifyPlan call indexes all records of the source and the blueprint, so asking once per finding would take
@@ -80,7 +82,6 @@ function Get-PEDriftReportData
 
     # Pass 1: one entry per open finding; the cheap rules decide some of them, the rest wait for the engine.
     $entries = [System.Collections.Generic.List[object]]::new()
-    $matchingTaken = 0
     foreach ($finding in @($Comparison.Findings | Where-Object { $_.State -eq 'Open' }))
     {
         $kind = [string]$finding.Kind
@@ -112,10 +113,6 @@ function Get-PEDriftReportData
 
         $entries.Add([pscustomobject]@{ Finding = $finding; Kind = $kind; Action = $action; Key = $key; Ask = $ask; Approvable = $false; Reason = $reason
                 NotCompared = ($kind -in 'Excluded', 'NotChecked', 'NotAvailable') })
-
-        # A record of PreProd that has a finding does not match: Missing and Changed are one record each, Ambiguous holds BlueprintCount.
-        if ($kind -in 'Missing', 'Changed') { $matchingTaken++ }
-        elseif ($kind -eq 'Ambiguous' -and $null -ne $finding.PSObject.Properties['BlueprintCount']) { $matchingTaken += [int]$finding.BlueprintCount }
     }
 
     if ($ReadOnlyReason)
@@ -145,28 +142,11 @@ function Get-PEDriftReportData
     $items = foreach ($entry in $entries)
     {
         $props = @()
-        $sourceMap = Get-PEReportPropertyMap -Record $entry.Finding.BlueprintRecord
-        $targetMap = Get-PEReportPropertyMap -Record $entry.Finding.TargetRecord
-        if ($sourceMap.Count -gt 0 -or $targetMap.Count -gt 0)
+        if ($null -ne $entry.Finding.BlueprintRecord -or $null -ne $entry.Finding.TargetRecord)
         {
             $different = Get-PEReportPropertyName -Difference @($entry.Finding.Differences)
             $excluded = Get-PEReportPropertyName -Difference @(@($entry.Finding.ExcludedDifferences) + @($entry.Finding.AcceptedDifferences))
-            $names = [System.Collections.Generic.List[string]]::new()
-            foreach ($name in @($sourceMap.Keys) + @($targetMap.Keys)) { if (-not $names.Contains($name)) { $names.Add($name) } }
-            $props = @(foreach ($name in $names)
-                {
-                    $hasSource = $sourceMap.Contains($name)
-                    $hasTarget = $targetMap.Contains($name)
-                    $sourceText = if ($hasSource) { & $display $sourceMap[$name] } else { $null }
-                    $targetText = if ($hasTarget) { & $display $targetMap[$name] } else { $null }
-                    $state = if (-not $hasTarget) { 'only-source' }
-                    elseif (-not $hasSource) { 'only-target' }
-                    elseif ($different.Contains($name)) { 'different' }
-                    elseif ($excluded.Contains($name)) { 'excluded' }
-                    elseif ($sourceText -ceq $targetText) { 'same' }
-                    else { 'ignored' }
-                    [pscustomobject][ordered]@{ Property = $name; Source = $sourceText; Target = $targetText; State = $state }
-                })
+            $props = @(Get-PEReportPropertyRow -SourceRecord $entry.Finding.BlueprintRecord -TargetRecord $entry.Finding.TargetRecord -Different $different -Excluded $excluded -Display $display)
         }
         $differences = @(foreach ($difference in @($entry.Finding.Differences | Where-Object { $null -ne $_ }))
             {
@@ -189,16 +169,69 @@ function Get-PEDriftReportData
     }
     $items = @($items)
 
-    $sourceRecords = @($Comparison.SourceState.Records).Count
-    $removeOnly = @($items | Where-Object { $_.Kind -eq 'TargetOnly' }).Count
+    # Resources that match: the records the engine compared that have no open finding. They are listed apart from the findings (-> Identical),
+    # so the report can show what was compared and what both sides hold for a resource that did not drift.
+    $excludedMap = Get-PEExcludedTypeMap
+    $notComparedTypes = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $openKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($entry in $entries)
+    {
+        $type = [string]$entry.Finding.ResourceType
+        if ($entry.NotCompared)
+        {
+            # An Excluded finding of a type with a record rule says only some records were left out: the others were compared.
+            $partly = $entry.Kind -eq 'Excluded' -and $excludedMap.ContainsKey($type) -and $excludedMap[$type].RecordRule
+            if (-not $partly) { [void]$notComparedTypes.Add($type) }
+        }
+        elseif (-not [string]::IsNullOrEmpty($entry.Key)) { [void]$openKeys.Add($type.ToLowerInvariant() + '|' + $entry.Key.ToLowerInvariant()) }
+    }
+    $targetByKey = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new([System.StringComparer]::Ordinal)
+    foreach ($record in @($Comparison.Check.State.Records))
+    {
+        if ([string]::IsNullOrWhiteSpace([string]$record.Key)) { continue }
+        $matchKey = ([string]$record.ResourceType).ToLowerInvariant() + '|' + ([string]$record.Key).ToLowerInvariant()
+        if (-not $targetByKey.ContainsKey($matchKey)) { $targetByKey[$matchKey] = [System.Collections.Generic.List[object]]::new() }
+        $targetByKey[$matchKey].Add($record)
+    }
+    $noNames = [System.Collections.Generic.HashSet[string]]::new()
+    $seenKeys = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal)
+    $identical = [System.Collections.Generic.List[object]]::new()
+    foreach ($record in @((Select-PEComparedRecord -Records $blueprint.Records -Excluded $excludedMap).Kept))
+    {
+        $type = [string]$record.ResourceType
+        $key = [string]$record.Key
+        if ([string]::IsNullOrWhiteSpace($key) -or $notComparedTypes.Contains($type)) { continue }
+        $matchKey = $type.ToLowerInvariant() + '|' + $key.ToLowerInvariant()
+        if ($openKeys.Contains($matchKey)) { continue }
+        # Several records can share a key when every one has an identical partner on the other side: they pair up in order.
+        $position = 0
+        [void]$seenKeys.TryGetValue($matchKey, [ref]$position)
+        $seenKeys[$matchKey] = $position + 1
+        $partner = $null
+        if ($targetByKey.ContainsKey($matchKey) -and $position -lt $targetByKey[$matchKey].Count) { $partner = $targetByKey[$matchKey][$position] }
+        $identical.Add([pscustomobject][ordered]@{
+                Id           = "Identical|$type|$key" + $(if ($position -gt 0) { "#$($position + 1)" } else { '' })
+                ResourceType = $type
+                Key          = $key
+                Workload     = (Get-PERecordWorkload -Record $record)
+                Props        = @(Get-PEReportPropertyRow -SourceRecord $record -TargetRecord $partner -Different $noNames -Excluded $noNames -Display $display)
+            })
+    }
+
+    $drift = @($items | Where-Object { -not $_.NotCompared })
     $approvableItems = @($items | Where-Object Approvable)
+    # Total counts resources: the identical ones plus one per drift item (an Ambiguous finding is one item for all the records behind it).
     $totals = [pscustomobject][ordered]@{
-        Total         = ($sourceRecords + $removeOnly)
-        Matching      = [Math]::Max(0, $sourceRecords - $matchingTaken)
+        Total         = ($identical.Count + $drift.Count)
+        Matching      = $identical.Count
+        Missing       = @($drift | Where-Object Kind -EQ 'Missing').Count
+        Different     = @($drift | Where-Object Kind -EQ 'Changed').Count
+        OnlyTarget    = @($drift | Where-Object Kind -EQ 'TargetOnly').Count
+        Other         = @($drift | Where-Object { -not $_.Action }).Count
         Create        = @($approvableItems | Where-Object Action -EQ 'Create').Count
         Update        = @($approvableItems | Where-Object Action -EQ 'Update').Count
         Remove        = @($approvableItems | Where-Object Action -EQ 'Remove').Count
-        CannotApprove = @($items | Where-Object { -not $_.Approvable -and -not $_.NotCompared }).Count
+        CannotApprove = @($drift | Where-Object { -not $_.Approvable }).Count
         NotCompared   = @($items | Where-Object NotCompared).Count
     }
 
@@ -206,17 +239,18 @@ function Get-PEDriftReportData
     $typeCounts = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $countType = {
         param ([string]$type, [string]$side)
-        if (-not $typeCounts.ContainsKey($type)) { $typeCounts[$type] = @{ Source = 0; Target = 0 } }
+        if (-not $typeCounts.ContainsKey($type)) { $typeCounts[$type] = @{ Source = 0; Target = 0; Identical = 0 } }
         if ($side) { $typeCounts[$type][$side]++ }
     }
     foreach ($record in @($Comparison.SourceState.Records)) { & $countType ([string]$record.ResourceType) 'Source' }
     foreach ($record in @($Comparison.Check.State.Records)) { & $countType ([string]$record.ResourceType) 'Target' }
     foreach ($item in $items) { & $countType $item.ResourceType '' }
+    foreach ($item in $identical) { & $countType $item.ResourceType 'Identical' }
     $workloadOrder = @(@(Get-PEWorkloadDefinition | ForEach-Object { [string]$_.Name }) + 'Other' | Select-Object -Unique)
     $types = @(foreach ($type in $typeCounts.Keys)
         {
             $workload = Get-PEWorkload -ResourceType $type
-            [pscustomobject][ordered]@{ ResourceType = $type; Workload = $workload; Source = [int]$typeCounts[$type].Source; Target = [int]$typeCounts[$type].Target }
+            [pscustomobject][ordered]@{ ResourceType = $type; Workload = $workload; Source = [int]$typeCounts[$type].Source; Target = [int]$typeCounts[$type].Target; Identical = [int]$typeCounts[$type].Identical }
         }) | Sort-Object { $i = [array]::IndexOf($workloadOrder, $_.Workload); if ($i -lt 0) { 999 } else { $i } }, ResourceType
 
     $side = { param ($h) [pscustomobject][ordered]@{ Run = [string]$h.Run; ExportedAt = [string]$h.ExportedAt; Fingerprint = [string]$h.Fingerprint } }
@@ -238,5 +272,6 @@ function Get-PEDriftReportData
         Totals = $totals
         Types  = @($types)
         Items  = @($items | Sort-Object ResourceType, Key, Kind)
+        Identical = @($identical | Sort-Object ResourceType, Key, Id)
     }
 }

@@ -73,7 +73,7 @@ Describe 'Invoke-PipelineCompare.ps1 workload selection' {
         Set-Content (Join-Path $scripts 'Get-PipelineConfig.ps1') '[pscustomobject]@{ TenantDomain = ''d.example''; OrganizationName = ''d.example''; WriterAppId = ''x'' }'
         Set-Content (Join-Path $scripts 'Connect-PipelineTenant.ps1') 'param($Environment, $Role, [switch]$ThumbprintOnly) ''THUMB'''
         Set-Content (Join-Path $tree 'tools\Invoke-PEPipelineCompare.ps1') @'
-param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, $MofLayout, [switch]$Compile, $ApplicationId, $CertificateThumbprint, $OrganizationName)
+param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, $MofLayout, [switch]$SplitByType, [switch]$Compile, $ApplicationId, $CertificateThumbprint, $OrganizationName)
 New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
 Set-Content (Join-Path $OutputPath 'complete.txt') ('[' + $CompleteWorkload + ']')
 '{"OpenFindings":0,"ByKind":"","Manual":0}' | Set-Content (Join-Path $OutputPath 'summary.json')
@@ -109,5 +109,24 @@ Set-Content (Join-Path $OutputPath 'complete.txt') ('[' + $CompleteWorkload + ']
     It 'lets a typed -CompleteWorkloads win over the picker' {
         & $compareScript -SourceExportPath a -TargetExportPath b -OutputPath $outDir -Workload 'AAD' -CompleteWorkloads 'Teams' 3>$null 6>$null
         Get-Content (Join-Path $outDir 'complete.txt') -Raw | Should -Match '\A\[Teams\]'
+    }
+
+    It 'marks the run SucceededWithIssues when the compare recorded problems' {
+        Set-Content (Join-Path $tree 'tools\Invoke-PEPipelineCompare.ps1') @'
+param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, [switch]$SplitByType)
+New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
+'{"OpenFindings":2,"ByKind":"Missing=2","Manual":0,"Problems":[{"Set":"Combined","Stage":"Compile Changes","Message":"conflict"}]}' | Set-Content (Join-Path $OutputPath 'summary.json')
+'@
+        $log = & $compareScript -SourceExportPath a -TargetExportPath b -OutputPath $outDir 3>$null 6>&1 | Out-String
+        $log | Should -Match ([regex]::Escape('##vso[task.complete result=SucceededWithIssues;]'))
+    }
+
+    It 'writes compare-error.txt and exits 1 when the compare fails' {
+        Set-Content (Join-Path $tree 'tools\Invoke-PEPipelineCompare.ps1') 'param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, [switch]$SplitByType) throw ''export.ps1 unreadable'''
+        $global:LASTEXITCODE = 0
+        $log = & $compareScript -SourceExportPath a -TargetExportPath b -OutputPath $outDir 3>$null 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $log | Should -Match 'task\.logissue type=error\]The comparison failed: export\.ps1 unreadable'
+        Get-Content (Join-Path $outDir 'compare-error.txt') -Raw | Should -Match 'export\.ps1 unreadable'
     }
 }

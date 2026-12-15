@@ -72,10 +72,23 @@ if (-not $PSBoundParameters.ContainsKey('CompleteWorkloads'))
 # reads the two exports and signs in to nothing.
 $target = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain -ConfigPath $ConfigPath
 
-& $CompareTool `
-    -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-    -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads
-
+# A failure is put in the artifact (compare-error.txt) as well as the log, so the published DriftReport says why it is incomplete.
+New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
+try
+{
+    & $CompareTool `
+        -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
+        -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -SplitByType
+}
+        catch
+{
+    $detail = ($_ | Out-String).Trim()
+    Set-Content -LiteralPath (Join-Path $OutputPath 'compare-error.txt') -Value $detail -Encoding utf8
+    Write-Host "##vso[task.logissue type=error]The comparison failed: $((([string]$_.Exception.Message) -split "`r?`n")[0])"
+    Write-Host $detail
+    exit 1
+}
+$issues = $false
 $summaryPath = Join-Path $OutputPath 'summary.json'
 $summary = Get-Content $summaryPath -Raw | ConvertFrom-Json
 $summary | Add-Member -NotePropertyName GeneratedAtUtc -NotePropertyValue ([datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm')) -Force
@@ -94,6 +107,7 @@ $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $summaryPath -Enco
 if ($PreProdRun -match '\A\d{1,12}\z' -and $DevRun -match '\A\d{1,12}\z')
 {
     # The report is an extra: if it cannot be built, the comparison, the configurations and the MOF files above are still good.
+    Write-Host ('[{0:HH:mm:ss}] Building drift-report.html.' -f [datetime]::Now)
     try
     {
         & $ReportTool `
@@ -105,6 +119,7 @@ if ($PreProdRun -match '\A\d{1,12}\z' -and $DevRun -match '\A\d{1,12}\z')
     {
         $reason = (([string]$_.Exception.Message) -split "`r?`n")[0]
         Write-Host "##vso[task.logissue type=warning]drift-report.html was not built: $reason"
+        $issues = $true
     }
 }
 else
@@ -112,3 +127,9 @@ else
     Write-Host 'The export run ids are not numeric, so drift-report.html was not built (it needs them to pin the exports).'
 }
 Write-Host "##vso[task.logissue type=warning]Drift: $($summary.OpenFindings) open ($($summary.ByKind)); $($summary.Manual) item(s) need manual action."
+if (@($summary.Problems | Where-Object { $_ }).Count -gt 0) { $issues = $true }
+if ($issues)
+{
+    # The outputs that were written are good and are published; the run is marked so the gaps (summary.json Problems, the warnings above) are seen.
+    Write-Host '##vso[task.complete result=SucceededWithIssues;]Part of the comparison output could not be built; see the warnings and summary.json Problems.'
+}

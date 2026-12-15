@@ -136,7 +136,7 @@
   }
 
   // ---- workloads, types and totals -------------------------------------------------------------------------------------------
-  var KINDS = ['', 'Create', 'Update', 'Remove', 'Cannot', 'NotCompared'];
+  var KINDS = ['', 'Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Identical'];
   var GROUP_ORDER = { 'different': 0, 'excluded': 1, 'ignored': 2, 'only-source': 3, 'only-target': 4, 'same': 5 };
   var typeWorkloads = typeof WeakMap === 'function' ? new WeakMap() : null;
 
@@ -154,33 +154,62 @@
     return workloadIndex(data)[item.ResourceType] || 'Other';
   }
 
-  function emptyCounts() { return { Create: 0, Update: 0, Remove: 0, Cannot: 0, NotCompared: 0, Drift: 0 }; }
+  // Create / Update / Remove / Other count the drift items by what they are (Other: Ambiguous, PossibleRename and the like), whether or not they can be
+  // approved; Cannot counts the drift items that cannot be approved, of any kind. Identical counts the resources that match.
+  function emptyCounts() { return { Create: 0, Update: 0, Remove: 0, Other: 0, Cannot: 0, NotCompared: 0, Drift: 0, Identical: 0 }; }
 
   function addItem(counts, item) {
     if (item.NotCompared) { counts.NotCompared += 1; return; }
-    if (item.Approvable) { counts[item.Action] += 1; } else { counts.Cannot += 1; }
+    if (item.Action) { counts[item.Action] += 1; } else { counts.Other += 1; }
+    if (!item.Approvable) { counts.Cannot += 1; }
     counts.Drift += 1;
   }
 
-  // [{ name, source, target, counts, types: [{ ResourceType, source, target, counts, items, notCompared }] }] in the engine's workload order.
-  // source / target are the record counts of the two exports; items are the drift items (not-compared ones are kept apart).
+  // A resource of the identical block as a report item: no action, nothing to approve, no differences. The block keeps only
+  // { ResourceType, Key, Props } and an Id that tells apart resources sharing a key.
+  function identicalItem(data, entry) {
+    return {
+      Id: entry.Id || ('Identical|' + entry.ResourceType + '|' + entry.Key), Action: null, Kind: 'Identical', ResourceType: entry.ResourceType, Key: entry.Key,
+      Workload: entry.Workload || workloadOf(data, entry), Approvable: false, NotCompared: false, Reason: '', Differences: [], Props: entry.Props || []
+    };
+  }
+
+  // The properties a resource has on each side: how many were looked at and how many of those differ (different) or exist on one side only.
+  function propertySummary(item) {
+    var summary = { total: 0, different: 0, onlyOne: 0, same: 0, other: 0 };
+    (item.Props || []).forEach(function (p) {
+      summary.total += 1;
+      if (p.State === 'different') { summary.different += 1; }
+      else if (p.State === 'only-source' || p.State === 'only-target') { summary.onlyOne += 1; }
+      else if (p.State === 'same') { summary.same += 1; }
+      else { summary.other += 1; }
+    });
+    return summary;
+  }
+
+  // [{ name, source, target, identical, counts, types: [{ ResourceType, source, target, identical, counts, items, notCompared, identicalItems }] }] in the
+  // engine's workload order. source / target are the record counts of the two exports; items are the drift items (not-compared ones are kept apart);
+  // identical is how many resources match (their items are attached to identicalItems once the page has opened them).
   function workloadTree(data) {
     var byWorkload = Object.create(null);
     var typeNodes = Object.create(null);
-    function typeNode(resourceType, workload, source, target) {
+    function typeNode(resourceType, workload, source, target, identical) {
       if (typeNodes[resourceType]) { return typeNodes[resourceType]; }
-      var node = { ResourceType: resourceType, source: source || 0, target: target || 0, counts: emptyCounts(), items: [], notCompared: [] };
+      var node = { ResourceType: resourceType, source: source || 0, target: target || 0, identical: identical || 0, counts: emptyCounts(), items: [], notCompared: [], identicalItems: [] };
+      node.counts.Identical = node.identical;
       typeNodes[resourceType] = node;
       var w = byWorkload[workload];
-      if (!w) { w = byWorkload[workload] = { name: workload, source: 0, target: 0, counts: emptyCounts(), types: [] }; }
+      if (!w) { w = byWorkload[workload] = { name: workload, source: 0, target: 0, identical: 0, counts: emptyCounts(), types: [] }; }
       w.types.push(node);
       w.source += node.source;
       w.target += node.target;
+      w.identical += node.identical;
+      w.counts.Identical += node.identical;
       return node;
     }
-    (data.Types || []).forEach(function (t) { typeNode(t.ResourceType, t.Workload || 'Other', t.Source, t.Target); });
+    (data.Types || []).forEach(function (t) { typeNode(t.ResourceType, t.Workload || 'Other', t.Source, t.Target, t.Identical); });
     data.Items.forEach(function (item) {
-      var node = typeNode(item.ResourceType, workloadOf(data, item), 0, 0);
+      var node = typeNode(item.ResourceType, workloadOf(data, item), 0, 0, 0);
       var w = byWorkload[workloadOf(data, item)];
       if (item.NotCompared) { node.notCompared.push(item); } else { node.items.push(item); }
       addItem(node.counts, item);
@@ -255,6 +284,7 @@
     if (action === 'Create') { return 'Missing in ' + targetLabel; }
     if (action === 'Update') { return 'Different'; }
     if (action === 'Remove') { return 'Only in ' + targetLabel; }
+    if (action === 'Identical') { return 'Identical'; }
     return 'Cannot be approved';
   }
 
@@ -279,7 +309,9 @@
     parseRoute: parseRoute,
     routeToHash: routeToHash,
     kindLabel: kindLabel,
-    orderProps: orderProps
+    orderProps: orderProps,
+    identicalItem: identicalItem,
+    propertySummary: propertySummary
   };
   root.PEReport = api;
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; }

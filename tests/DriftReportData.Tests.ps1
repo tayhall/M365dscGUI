@@ -114,8 +114,32 @@ Describe 'Get-PEDriftReportData' {
         $dev | Should -BeLike '*…'
     }
 
-    It 'does not embed matching resources' {
-        @((Get-Data $script:Cmp).Items).Count | Should -Be 3
+    It 'does not put matching resources among the items, but lists them apart' {
+        $d = Get-Data $script:Cmp
+        @($d.Items).Count | Should -Be 3
+        @($d.Identical).Count | Should -Be $d.Totals.Matching
+        @($d.Identical.Key) | Should -Not -Contain 'Finance'
+        @($d.Identical.Key) | Should -Not -Contain 'Sales'
+    }
+
+    It 'gives an identical resource every property of both sides, all the same, and counts the types' {
+        $d = Get-Data (Get-Comparison -Target 'entra.ps1')
+        @($d.Identical).Count | Should -Be 2
+        $one = @($d.Identical)[0]
+        $one.Id | Should -Be "Identical|$($one.ResourceType)|$($one.Key)"
+        @($one.Props).Count | Should -BeGreaterThan 0
+        foreach ($p in $one.Props) { $p.State | Should -Be 'same'; $p.Target | Should -Be $p.Source }
+        foreach ($t in $d.Types) { $t.Identical | Should -Be @($d.Identical | Where-Object ResourceType -eq $t.ResourceType).Count }
+        $d.Totals.Total | Should -Be 2
+    }
+
+    It 'adds up: Total is the identical resources plus the drift items, by kind' {
+        $t = (Get-Data $script:Cmp).Totals
+        $t.Missing | Should -Be 1
+        $t.Different | Should -Be 1
+        $t.OnlyTarget | Should -Be 1
+        $t.Other | Should -Be 0
+        $t.Total | Should -Be ($t.Matching + $t.Missing + $t.Different + $t.OnlyTarget + $t.Other)
     }
 
     It 'ReportId is stable for the same fingerprints and changes with either one' {

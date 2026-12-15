@@ -1,6 +1,6 @@
 # Comparison helpers for Compare-PEState. Pure PowerShell; the hot paths (ConvertTo-PECanonicalValue,
-# Get-PEPropertyDifference, Get-PESimilarityMap and the pair loop in Find-PERenameCandidate) are simple functions
-# with the scalar cases inlined, because advanced-function calls dominate the cost at ~8,000 records per side.
+# Get-PEPropertyDifference) are simple functions with the scalar cases inlined, because advanced-function calls
+# dominate the cost at ~8,000 records per side.
 #
 # Value equality is defined by a canonical string form (ConvertTo-PECanonicalValue): two values are equal exactly
 # when their canonical strings are equal (ordinal). The rules, chosen for Microsoft365DSC exports:
@@ -28,16 +28,6 @@
 #   unreadable marker or property list, and such properties (Credential, ApplicationSecret, CertificatePassword,
 #   Password, ...) are removed by the ignore list in Data\IgnoredProperties.psd1, so no property is skipped here and no
 #   'Unreadable' finding is produced yet.
-
-# Rename detection compares every Missing record of a type with every TargetOnly record of that type. Above this many
-# pairs (Missing x TargetOnly) for one type the similarity check is skipped: the records keep their Kind and get the
-# hint below, so a mass change cannot make a check run for minutes. Script-scoped so tests can lower it.
-$script:PERenameMaxPairs = 20000
-$script:PERenameSkippedHint = 'Rename check skipped: too many candidates'
-
-# Properties left out of rename similarity: Ensure is 'Present' on every exported record and says nothing about
-# identity.
-$script:PERenameIgnoredProperties = @('Ensure')
 
 # Canonical form of an empty value.
 $script:PEEmptyToken = 'null'
@@ -280,192 +270,6 @@ function Get-PEPropertyDifference
     return , $differences.ToArray()
 }
 
-function Get-PESimilarityMap
-{
-    # Property name -> canonical value for rename similarity, case-insensitive, leaving out empty values and the
-    # properties in $script:PERenameIgnoredProperties. With empties left out, a property empty on both sides is
-    # ignored, and a property empty on one side only counts in the union as unequal.
-    param
-    (
-        $Record
-    )
-
-    $map = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $bag = Get-PEPropertyBag -Record $Record
-    foreach ($name in $bag.get_Keys())
-    {
-        $name = [string]$name
-        if ($script:PERenameIgnoredProperties -contains $name)
-        {
-            continue
-        }
-        $v = $bag[$name]
-        if ($null -eq $v) { continue }
-        elseif ($v -is [string]) { if ($v.Length -eq 0) { continue }; $c = 's' + $v.Length + ':' + $v }
-        elseif ($v -is [bool]) { if ($v) { $c = 'b:1' } else { $c = 'b:0' } }
-        else { $c = ConvertTo-PECanonicalValue $v; if ($c -ceq 'null') { continue } }
-        $map[$name] = $c
-    }
-    return , $map
-}
-
-function Get-PESimilarity
-{
-    # Equal properties / union of property names, over two Get-PESimilarityMap maps. 0 when both are empty.
-    # Find-PERenameCandidate inlines the same computation; keep them in step.
-    param
-    (
-        $A,
-
-        $B
-    )
-
-    $common = 0
-    $equal = 0
-    foreach ($name in $A.get_Keys())
-    {
-        if ($B.ContainsKey($name))
-        {
-            $common++
-            if ($A[$name] -ceq $B[$name])
-            {
-                $equal++
-            }
-        }
-    }
-    $union = $A.get_Count() + $B.get_Count() - $common
-    if ($union -eq 0)
-    {
-        return 0.0
-    }
-    return [double]$equal / $union
-}
-
-function Format-PERenameHint
-{
-    # 'Possible rename of k1, k2' in descending similarity (ties: key, ordinal), at most five keys plus ' and N more'.
-    param
-    (
-        [System.Collections.Generic.List[object]]$Candidates
-    )
-
-    $sorted = [object[]]$Candidates.ToArray()
-    $comparison = [System.Comparison[object]] {
-        param ($x, $y)
-        $c = $y.Similarity.CompareTo($x.Similarity)
-        if ($c -ne 0) { return $c }
-        return [string]::CompareOrdinal($x.Key, $y.Key)
-    }
-    [array]::Sort($sorted, $comparison)
-    $shown = @($sorted | Select-Object -First 5 | ForEach-Object { $_.Key })
-    $hint = 'Possible rename of ' + ($shown -join ', ')
-    if ($sorted.Count -gt 5)
-    {
-        $hint += " and $($sorted.Count - 5) more"
-    }
-    return $hint
-}
-
-function Find-PERenameCandidate
-{
-    # Rename detection for one type. Every Missing x TargetOnly pair is scored; a record with at least one
-    # counterpart of the opposite kind scoring >= Threshold gets a hint naming all such counterparts (no one-to-one
-    # pairing: a similar TargetOnly must never stay removable). Returns
-    # @{ Skipped; MissingHints; TargetHints } where the hint arrays run parallel to the inputs ($null = no candidate).
-    # Skipped is $true, with no scoring, when the pair count exceeds $script:PERenameMaxPairs.
-    [CmdletBinding()]
-    param
-    (
-        [Parameter(Mandatory)]
-        [object[]]$Missing,
-
-        [Parameter(Mandatory)]
-        [object[]]$TargetOnly,
-
-        [Parameter(Mandatory)]
-        [double]$Threshold
-    )
-
-    $missingHints = [string[]]::new($Missing.Count)
-    $targetHints = [string[]]::new($TargetOnly.Count)
-    if ($Missing.Count * $TargetOnly.Count -gt $script:PERenameMaxPairs)
-    {
-        return [pscustomobject]@{ Skipped = $true; MissingHints = $missingHints; TargetHints = $targetHints }
-    }
-
-    $missingMaps = [object[]]::new($Missing.Count)
-    for ($i = 0; $i -lt $Missing.Count; $i++)
-    {
-        $missingMaps[$i] = Get-PESimilarityMap -Record $Missing[$i]
-    }
-    $targetMaps = [object[]]::new($TargetOnly.Count)
-    for ($j = 0; $j -lt $TargetOnly.Count; $j++)
-    {
-        $targetMaps[$j] = Get-PESimilarityMap -Record $TargetOnly[$j]
-    }
-    $missingCandidates = [object[]]::new($Missing.Count)
-    $targetCandidates = [object[]]::new($TargetOnly.Count)
-
-    for ($i = 0; $i -lt $Missing.Count; $i++)
-    {
-        $a = $missingMaps[$i]
-        for ($j = 0; $j -lt $TargetOnly.Count; $j++)
-        {
-            # Inlined Get-PESimilarity: this loop may run $script:PERenameMaxPairs times.
-            $b = $targetMaps[$j]
-            $common = 0
-            $equal = 0
-            foreach ($name in $a.get_Keys())
-            {
-                if ($b.ContainsKey($name))
-                {
-                    $common++
-                    if ($a[$name] -ceq $b[$name])
-                    {
-                        $equal++
-                    }
-                }
-            }
-            $union = $a.get_Count() + $b.get_Count() - $common
-            if ($union -eq 0)
-            {
-                continue
-            }
-            $similarity = [double]$equal / $union
-            if ($similarity -lt $Threshold)
-            {
-                continue
-            }
-            if ($null -eq $missingCandidates[$i])
-            {
-                $missingCandidates[$i] = [System.Collections.Generic.List[object]]::new()
-            }
-            $missingCandidates[$i].Add([pscustomobject]@{ Key = [string]$TargetOnly[$j].Key; Similarity = $similarity })
-            if ($null -eq $targetCandidates[$j])
-            {
-                $targetCandidates[$j] = [System.Collections.Generic.List[object]]::new()
-            }
-            $targetCandidates[$j].Add([pscustomobject]@{ Key = [string]$Missing[$i].Key; Similarity = $similarity })
-        }
-    }
-
-    for ($i = 0; $i -lt $Missing.Count; $i++)
-    {
-        if ($null -ne $missingCandidates[$i])
-        {
-            $missingHints[$i] = Format-PERenameHint -Candidates $missingCandidates[$i]
-        }
-    }
-    for ($j = 0; $j -lt $TargetOnly.Count; $j++)
-    {
-        if ($null -ne $targetCandidates[$j])
-        {
-            $targetHints[$j] = Format-PERenameHint -Candidates $targetCandidates[$j]
-        }
-    }
-    return [pscustomobject]@{ Skipped = $false; MissingHints = $missingHints; TargetHints = $targetHints }
-}
-
 function Get-PEMatchKey
 {
     [CmdletBinding()]
@@ -515,7 +319,8 @@ function New-PEFinding
     #   target, without attaching records.
     # Kinds: Missing, Changed, TargetOnly, PossibleRename, Ambiguous, Unkeyed, NotChecked, NotAvailable, Excluded
     # (a type listed in Data\ExcludedTypes.psd1: one finding per type, Hint = the reason), and Unreadable (reserved;
-    # not produced yet).
+    # not produced yet). PossibleRename is no longer produced (rename detection was removed: the key is the identity);
+    # it stays valid so checks stored before then can still be read.
     [CmdletBinding()]
     param
     (

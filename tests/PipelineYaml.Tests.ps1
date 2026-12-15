@@ -425,4 +425,15 @@ Describe 'the export pipelines allow a long export' {
         $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod' })
         foreach ($f in 'Export-Dev.yaml', 'Export-PreProd.yaml', 'Export-Prod.yaml') { (Get-Content (Join-Path $out $f) -Raw) | Should -Match 'timeoutInMinutes: 720\b' }
     }
+
+    # The agent default is 60 minutes, which stops a long apply or compare part way through.
+    It 'every job other than the pin bump has a 720 minute timeout' {
+        $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod' })
+        foreach ($file in Get-ChildItem $out -Filter '*.yaml' | Where-Object Name -ne 'Bump-Dsc-Pin.yaml') {
+            $lines = Get-Content $file.FullName
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^\s*-\s*(job|deployment)\s*:') { "$($file.Name): $($lines[$i + 1])" | Should -Match 'timeoutInMinutes: 720$' }
+            }
+        }
+    }
 }

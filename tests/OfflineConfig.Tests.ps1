@@ -61,22 +61,18 @@ Describe 'New-PEOfflineConfig' -Tag 'Slow' {
     BeforeAll {
         $script:Temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-offcfg-' + [guid]::NewGuid())
         # The own blueprint: Sales (changed in the tenant), Gone (missing), Hidden (missing, and its record still carries Members, a
-        # property on the ignored list of AADGroup: a blueprint stored before the entry was added), Team Alpha (renamed in the
-        # tenant to Team Alpha 2) and an EXOMailTips record of a type the upload did not check.
+        # property on the ignored list of AADGroup: a blueprint stored before the entry was added) and an EXOMailTips record of a
+        # type the upload did not check.
         $own = @(
             (New-TestGroup 'Sales' -Description 'one'),
             (New-TestGroup 'Gone'),
             (New-TestGroup 'Hidden' -Extra ([ordered]@{ Members = @('someone@acme.example') })),
-            (New-TestGroup 'Team Alpha' -Description 'Same'),
             [pscustomobject]@{ ResourceType = 'EXOMailTips'; Key = 'default'; Workload = 'Exchange Online'; Properties = [ordered]@{ Organization = 'default'; MailTipsAllTipsEnabled = $true; Ensure = 'Present' } }
         )
-        $renamed = New-TestGroup 'Team Alpha 2' -Description 'Same'
-        $renamed.Properties.MailNickname = 'teamalphanick'
         $target = New-TestState -Records @(
             (New-TestGroup 'Sales' -Description 'two'),
             (New-TestGroup 'Extra'),
             (New-TestGroup 'Kept'),
-            $renamed,
             [pscustomobject]@{ ResourceType = 'EXOMailTips'; Key = 'other'; Workload = 'Exchange Online'; Properties = [ordered]@{ Organization = 'other'; MailTipsAllTipsEnabled = $false; Ensure = 'Present' } }
         ) -NotChecked @([pscustomobject]@{ ResourceType = 'EXOMailTips'; Reason = 'no records in the upload and no export log' })
         Add-TestTenant -Root $script:Temp -Slug 'acme' -Offline -Own $own -Target $target
@@ -92,6 +88,20 @@ Describe 'New-PEOfflineConfig' -Tag 'Slow' {
     It 'names the check and the tenant''s own blueprint it was generated from' {
         $script:Result.CheckId | Should -Be '20261025-100000'
         $script:Result.BlueprintName | Should -Be 'acme'
+    }
+
+    It 'with -SplitByType gives one part per type and phase, cut by -MaxPartItems, and no Changes or Removals text' {
+        $split = New-PEOfflineConfig -Tenant 'acme' -DataRoot $script:Temp -SplitByType -MaxPartItems 1
+        $split.Changes | Should -BeNullOrEmpty
+        $split.Removals | Should -BeNullOrEmpty
+        $changes = @($split.Parts | Where-Object Phase -EQ 'Changes')
+        $changes.Count | Should -Be 2
+        @($changes.ResourceType | Sort-Object -Unique) | Should -Be @('AADGroup')
+        $changes[0].ConfigurationName | Should -Be 'PE_AADGroup_Changes'
+        @($changes | ForEach-Object ItemCount) | Should -Be @(1, 1)
+        @($split.Parts | Where-Object Phase -EQ 'Removals').Count | Should -Be 1
+        ($split.Parts | ForEach-Object Text) -join '' | Should -Match 'Configuration PE_AADGroup_Changes'
+        $split.Parts[0].Text | Should -Match '(?m)^Configuration PE_AADGroup_Changes\s*$'
     }
 
     It 'puts the Create and the Update in Changes, which parses without errors' {
@@ -122,16 +132,6 @@ Describe 'New-PEOfflineConfig' -Tag 'Slow' {
         $script:Result.Removals | Should -Not -Match 'Kept'
         $script:Result.Changes | Should -Not -Match 'Kept'
         @($script:Result.Manual | Where-Object Key -EQ 'Kept').Count | Should -Be 0
-    }
-
-    It 'never removes or creates either side of a possible rename; both go to Manual with the hint' {
-        $script:Result.Removals | Should -Not -Match 'Team Alpha'
-        $script:Result.Changes | Should -Not -Match 'Team Alpha'
-        $sides = @($script:Result.Manual | Where-Object { $_.Key -like 'Team Alpha*' })
-        $sides.Count | Should -Be 2
-        @($sides | Where-Object Key -EQ 'Team Alpha').Action | Should -Be 'Create'
-        @($sides | Where-Object Key -EQ 'Team Alpha 2').Action | Should -Be 'Remove'
-        $sides | ForEach-Object { $_.Reason | Should -BeLike '*Possible rename*' }
     }
 
     It 'writes nothing of a type the check did not read, on either side' {

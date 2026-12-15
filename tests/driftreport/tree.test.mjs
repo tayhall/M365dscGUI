@@ -18,8 +18,8 @@ const data = {
   },
   Totals: {},
   Types: [
-    { ResourceType: 'AADGroup', Workload: 'Entra ID', Source: 100, Target: 98 },
-    { ResourceType: 'AADUser', Workload: 'Entra ID', Source: 50, Target: 50 },
+    { ResourceType: 'AADGroup', Workload: 'Entra ID', Source: 100, Target: 98, Identical: 20 },
+    { ResourceType: 'AADUser', Workload: 'Entra ID', Source: 50, Target: 50, Identical: 48 },
     { ResourceType: 'EXOAcceptedDomain', Workload: 'Exchange Online', Source: 3, Target: 2 },
     { ResourceType: 'TeamsChannelTab', Workload: 'Teams', Source: 0, Target: 0 },
   ],
@@ -50,7 +50,8 @@ test('the tree lists workloads in the engine order, with totals from the types',
   assert.equal(entra.source, 150);
   assert.equal(entra.target, 148);
   assert.deepEqual(entra.types.map((t) => t.ResourceType), ['AADGroup', 'AADUser']);
-  assert.deepEqual(entra.counts, { Create: 2, Update: 1, Remove: 1, Cannot: 1, NotCompared: 1, Drift: 5 });
+  assert.equal(entra.identical, 20 + 48);
+  assert.deepEqual(entra.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 1, Drift: 5, Identical: 68 });
 });
 
 test('a type carries its own totals and only drift items; not-compared items are kept apart', () => {
@@ -58,10 +59,26 @@ test('a type carries its own totals and only drift items; not-compared items are
   assert.equal(group.source, 100);
   assert.equal(group.target, 98);
   assert.equal(group.items.length, 5);
-  assert.deepEqual(group.counts, { Create: 2, Update: 1, Remove: 1, Cannot: 1, NotCompared: 0, Drift: 5 });
+  assert.deepEqual(group.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 0, Drift: 5, Identical: 20 });
   const user = R.workloadTree(data)[0].types[1];
   assert.equal(user.items.length, 0);
   assert.equal(user.notCompared.length, 1);
+});
+
+test('an identical resource is an item with nothing to approve, and its properties are summarised', () => {
+  const props = [
+    { Property: 'DisplayName', Source: 'a', Target: 'a', State: 'same' }, { Property: 'Description', Source: 'b', Target: 'b', State: 'same' },
+    { Property: 'Odd', Source: 'x', Target: 'y', State: 'ignored' },
+  ];
+  const identical = R.identicalItem(data, { Id: 'Identical|AADGroup|HR', ResourceType: 'AADGroup', Key: 'HR', Props: props });
+  assert.equal(identical.Kind, 'Identical');
+  assert.equal(identical.Action, null);
+  assert.equal(identical.Approvable, false);
+  assert.equal(identical.Workload, 'Entra ID');
+  assert.deepEqual(R.selectAll({ ...data, Items: [identical] }, {}, { includeRemovals: true }), []);
+  assert.deepEqual(R.propertySummary(identical), { total: 3, different: 0, onlyOne: 0, same: 2, other: 1 });
+  const changed = { Props: [{ State: 'different' }, { State: 'only-source' }, { State: 'same' }] };
+  assert.deepEqual(R.propertySummary(changed), { total: 3, different: 1, onlyOne: 1, same: 1, other: 0 });
 });
 
 test('a type that is only in the items still gets a row', () => {
@@ -90,6 +107,7 @@ test('routes round-trip, and anything unknown is the overview', () => {
     { view: 'overview' },
     { view: 'review', workload: 'Entra ID', type: 'AADGroup', kind: 'Create', text: 'fin & co' },
     { view: 'review', workload: '', type: '', kind: '', text: '' },
+    { view: 'review', workload: 'Entra ID', type: 'AADGroup', kind: 'Identical', text: '' },
     { view: 'item', id: 'Create|AADGroup|a/b?c#d' },
   ];
   routes.forEach((route) => assert.deepEqual(R.parseRoute(R.routeToHash(route)), route));

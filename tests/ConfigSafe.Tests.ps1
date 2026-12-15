@@ -54,6 +54,25 @@ Describe 'ConvertTo-PEDscConfigSafe' {
             $r.Text | Should -Be 'TEXT:z,a,m'
         }
     }
+
+    It 'keeps the first of entries DSC cannot tell apart and refuses the others' {
+        InModuleScope PolicyEngine {
+            $type = 'AADEntitlementManagementAccessPackageAssignmentPolicy'
+            # As in Microsoft365DSC: DisplayName is the only [Key].
+            Mock Get-PEDscResourceSchema { @{ DisplayName = 'Key'; AccessPackageId = 'Write'; Id = 'Write' } }
+            $policy = {
+                param ([string]$Package)
+                $key = "$Package | Initial Policy"
+                $record = [pscustomobject]@{ ResourceType = $type; Key = $key; Properties = [ordered]@{ AccessPackageId = $Package; DisplayName = 'Initial Policy' } }
+                [pscustomobject]@{ Plan = [pscustomobject]@{ ResourceType = $type; Key = $key; Record = $record }; Finding = [pscustomobject]@{ Key = $key }; Action = 'Create' }
+            }
+            $r = ConvertTo-PEDscConfigSafe -Entry @((& $policy 'Pack A'), (New-Entry 'a'), (& $policy 'Pack B')) -ConfigurationName 'PE_X' -Target Replica
+            $r.Text | Should -Be 'TEXT:Pack A | Initial Policy,a'
+            @($r.Refused).Count | Should -Be 1
+            $r.Refused[0].Entry.Plan.Key | Should -Be 'Pack B | Initial Policy'
+            $r.Refused[0].Reason | Should -BeLike "*DisplayName = 'Initial Policy'*Pack A | Initial Policy*"
+        }
+    }
 }
 
 Describe 'New-PERectifyPlanSafe' {

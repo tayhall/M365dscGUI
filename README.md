@@ -9,7 +9,7 @@ A policy engine and local web GUI for Microsoft 365 tenants, built as a thin lay
 Microsoft365DSC can export a tenant's configuration and apply a configuration back to it. M365dscGUI adds a policy layer around that:
 
 - **Blueprints:** a tenant's approved configuration, stored as versions with history, review and restore.
-- **Snapshots and drift:** a stored reading of a tenant, compared with a blueprint. Differences are shown as drift (Missing, Changed, Target-only, possible renames).
+- **Snapshots and drift:** a stored reading of a tenant, compared with a blueprint. Differences are shown as drift (Missing, Changed, Target-only).
 - **Multiple tenants:** one master blueprint compared against any number of replica tenants, each of which can also have its own blueprint.
 - **Scopes and schedules:** check one resource type, or a slice of keys, quickly; run checks on a schedule.
 - **Decisions:** for each drifted item, choose Revert (put the tenant back), Promote (take the drift into the blueprint) or Exclude (ignore it). Noise rules hide properties that always differ.

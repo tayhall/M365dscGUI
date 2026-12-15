@@ -35,7 +35,14 @@ function New-PEOfflineConfig
         [ValidatePattern('(?-i)\A[a-z0-9][a-z0-9-]{0,39}\z')]
         [string]$Tenant,
 
-        [string]$DataRoot
+        [string]$DataRoot,
+
+        # Instead of one Changes and one Removals file, one file per resource type and phase (in dependency order), cut into files of at
+        # most -MaxPartItems items, each smaller than the size cap of one configuration. Returned in Parts; Changes and Removals are $null.
+        [switch]$SplitByType,
+
+        [ValidateRange(1, 100000)]
+        [int]$MaxPartItems = 1500
     )
 
     $root = Get-PEDataRoot -Override $DataRoot
@@ -139,8 +146,13 @@ function New-PEOfflineConfig
     $planArguments = @{ Source = $state; Blueprint = $blueprint; Decisions = $removeDecisions }
     if ($registeredId) { $planArguments.ExpectedTenantId = $registeredId }
     $entries = [System.Collections.Generic.List[object]]::new()
-    foreach ($entry in @(if ($chosen.Count) { Sort-PERevertEntry -Entry $chosen.ToArray() }))
+    $sortedChosen = @(if ($chosen.Count) { Sort-PERevertEntry -Entry $chosen.ToArray() })
+    Write-PEProgress "Planning $($sortedChosen.Count) changes ($(@($sortedChosen | Where-Object Action -In 'Create', 'Update').Count) create/update, $(@($sortedChosen | Where-Object Action -EQ 'Remove').Count) remove); $($manual.Count) need manual action."
+    $planned = 0
+    foreach ($entry in $sortedChosen)
     {
+        $planned++
+        if ($planned % 500 -eq 0) { Write-PEProgress "Planned $planned of $($sortedChosen.Count)..." }
         try
         {
             $plan = @(New-PERectifyPlan -Findings @($entry.Finding) -Action $entry.Action @planArguments)
@@ -160,8 +172,60 @@ function New-PEOfflineConfig
         $safe.Text
     }
 
-    $changes = & $generate @($entries | Where-Object Action -In 'Create', 'Update') 'PE_Changes'
-    $removals = & $generate @($entries | Where-Object Action -EQ 'Remove') 'PE_Removals'
+    $changes = $null
+    $removals = $null
+    $parts = [System.Collections.Generic.List[object]]::new()
+    if (-not $SplitByType)
+    {
+        $changes = & $generate @($entries | Where-Object Action -In 'Create', 'Update') 'PE_Changes'
+        $removals = & $generate @($entries | Where-Object Action -EQ 'Remove') 'PE_Removals'
+    }
+    else
+    {
+        # A group the generator cannot fit under the size cap is cut in half until each half fits (ConvertTo-PEDscConfigSafe throws then,
+        # because every half passes on its own but the whole does not). Several files of one type and phase share one configuration name.
+        $addPart = $null
+        $addPart = {
+            param ([object[]]$group, [string]$type, [string]$phase)
+            try
+            {
+                $safe = ConvertTo-PEDscConfigSafe -Entry $group -ConfigurationName "PE_${type}_${phase}" -Target Replica
+            }
+            catch
+            {
+                if ($group.Count -le 1) { throw }
+                $half = [int][Math]::Floor($group.Count / 2)
+                & $addPart @($group[0..($half - 1)]) $type $phase
+                & $addPart @($group[$half..($group.Count - 1)]) $type $phase
+                return
+            }
+            foreach ($refusal in @($safe.Refused)) { & $addManual $refusal.Entry.Finding $refusal.Entry.Action $refusal.Reason }
+            if ($safe.Text)
+            {
+                $parts.Add([pscustomobject][ordered]@{ ResourceType = $type; Phase = $phase; ConfigurationName = "PE_${type}_${phase}"; Text = $safe.Text; ItemCount = $group.Count - @($safe.Refused).Count })
+                Write-PEProgress ("  {0} {1}: {2} items, {3:n1} MB{4}" -f $phase, $type, ($group.Count - @($safe.Refused).Count), ($safe.Text.Length / 1MB), $(if (@($safe.Refused).Count) { ", $(@($safe.Refused).Count) refused" } else { '' }))
+            }
+        }
+        Write-PEProgress "Generating configurations by type ($($entries.Count) items, at most $MaxPartItems per file)..."
+        foreach ($phase in 'Changes', 'Removals')
+        {
+            $byType = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($entry in @($entries | Where-Object { ($_.Action -eq 'Remove') -eq ($phase -eq 'Removals') }))
+            {
+                $type = [string]$entry.Plan.ResourceType
+                if (-not $byType.Contains($type)) { $byType[$type] = [System.Collections.Generic.List[object]]::new() }
+                $byType[$type].Add($entry)
+            }
+            foreach ($type in @($byType.Keys))
+            {
+                $all = @($byType[$type])
+                for ($start = 0; $start -lt $all.Count; $start += $MaxPartItems)
+                {
+                    & $addPart @($all[$start..([Math]::Min($start + $MaxPartItems, $all.Count) - 1)]) $type $phase
+                }
+            }
+        }
+    }
 
     # How to run it, in front of each file (comment lines only, so the text still parses as ConvertTo-PEDscConfig checked it).
     $version = Get-PEPinnedVersion -Name Microsoft365DSC
@@ -182,10 +246,16 @@ function New-PEOfflineConfig
     }
     if ($changes) { $changes = (& $howTo 'PE_Changes' 'Creates what is missing and sets what changed.') + $changes }
     if ($removals) { $removals = (& $howTo 'PE_Removals' 'Removes the objects left as drift that are not in the blueprint.') + $removals }
+    foreach ($part in $parts)
+    {
+        $what = if ($part.Phase -eq 'Changes') { "Creates what is missing and sets what changed, for $($part.ResourceType) only." } else { "Removes the $($part.ResourceType) objects left as drift that are not in the blueprint." }
+        $part.Text = (& $howTo $part.ConfigurationName $what) + $part.Text
+    }
 
     [pscustomobject]@{
         Changes               = $changes
         Removals              = $removals
+        Parts                 = [object[]]$parts.ToArray()
         Manual                = [object[]]$manual.ToArray()
         CheckId               = [string]$check.CheckId
         BlueprintName         = $Tenant

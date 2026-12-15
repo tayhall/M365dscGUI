@@ -78,14 +78,14 @@ label.inline { display: inline-flex; gap: 6px; align-items: center; }
 .wname { font-size: 15px; }
 .totals { color: var(--muted); font-size: 12.5px; }
 .chip-n { font-size: 12px; font-weight: 600; border-radius: 10px; padding: 1px 8px; border: 1px solid currentColor; }
-.chip-n.create { color: var(--good); } .chip-n.update { color: var(--warn); } .chip-n.remove { color: var(--bad); } .chip-n.cannot { color: var(--person); }
+.chip-n.create { color: var(--good); } .chip-n.update { color: var(--warn); } .chip-n.remove { color: var(--bad); } .chip-n.cannot { color: var(--person); } .chip-n.identical { color: var(--grey); }
 .selcount { margin-left: auto; font-size: 12.5px; color: var(--accent); font-weight: 600; }
 .pick { display: inline-block; width: 20px; }
 .item { border-top: 1px solid var(--line); padding: 6px 12px 6px 62px; }
 .row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
 .key { font-family: ui-monospace, Consolas, "Cascadia Mono", monospace; font-size: 13px; word-break: break-all; flex: 1 1 220px; }
 .badge { font-size: 11px; font-weight: 600; text-transform: uppercase; border-radius: 10px; padding: 1px 8px; border: 1px solid currentColor; white-space: nowrap; }
-.badge.create { color: var(--good); } .badge.update { color: var(--warn); } .badge.remove { color: var(--bad); } .badge.cannot { color: var(--person); }
+.badge.create { color: var(--good); } .badge.update { color: var(--warn); } .badge.remove { color: var(--bad); } .badge.cannot { color: var(--person); } .badge.identical { color: var(--grey); }
 .reason { color: var(--muted); font-size: 13px; padding: 2px 0 2px 32px; }
 .detail { font-size: 13px; }
 .more { margin: 8px 12px 8px 62px; }
@@ -115,6 +115,7 @@ tr.p-ignored td { background: var(--ign); color: var(--muted); }
 <body>
 <div id="app"><noscript>This report needs JavaScript to select items.</noscript></div>
 <script type="application/json" id="report-data">__PE_DATA__</script>
+<script type="application/octet-stream" id="report-identical">__PE_IDENTICAL__</script>
 <script>
 __PE_SCRIPT__
 </script>

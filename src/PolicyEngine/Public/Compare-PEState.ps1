@@ -20,22 +20,15 @@ function Compare-PEState
     - A record with no key yields one Unkeyed finding per record (per side).
     - A key that appears more than once in either state yields one Ambiguous finding and no other finding.
     - Blueprint only: Missing. Target only: TargetOnly. Both with different properties: Changed with Differences.
-    - Rename detection (conservative, no one-to-one pairing): similarity = equal properties / union of property
-      names, ignoring properties empty on both sides and Ensure. Any Missing or TargetOnly record with at least one
-      counterpart of the opposite kind and same type scoring >= RenameThreshold becomes PossibleRename (never
-      removable) with Hint 'Possible rename of <key1>, <key2>' naming every such counterpart in descending
-      similarity (at most five, then ' and N more'). PossibleRename findings carry no Differences. When a type has
-      more than $script:PERenameMaxPairs Missing x TargetOnly pairs the check is skipped: records keep their Kind
-      and get Hint 'Rename check skipped: too many candidates'. Target records named by an Unmanaged decision take no
-      part in rename detection (and do not count towards the pair bound): they stay TargetOnly with no Hint, so a
-      lookalike the user chose to keep never blocks the Missing record from being created.
+    - There is no rename detection: the key is the identity, so a renamed item is one Missing and one TargetOnly
+      finding (each with no Hint).
     - Noise decisions (ResourceType + Property, optionally Key) remove a Changed difference whose TARGET value equals
       the decision Value; a Changed finding with no differences left is dropped.
     - An Unmanaged decision that names a REPLICA tenant (Tenant set and not 'master') also sets State 'Unmanaged' on Missing and Changed findings of
       that key: the item is deliberately not expected, or not kept equal, in that tenant (a tenant-specific object). A decision without a tenant, or
       for the master, never hides a Missing or Changed finding.
-    - Unmanaged decisions set State 'Unmanaged' only on TargetOnly findings and PossibleRename findings built from
-      a target record, with that ResourceType and Key. A stale decision never hides a Missing or Changed finding.
+    - Unmanaged decisions set State 'Unmanaged' only on TargetOnly findings with that ResourceType and Key. A stale
+      decision never hides a Missing or Changed finding.
     - Remove decisions do not affect comparison (they are used by Rectify).
     - PropertyExcluded decisions (ResourceType + Property + Tenant, optionally Key; one without a tenant is ignored) move a matching
       difference of a matched pair from Differences to ExcludedDifferences. A Changed finding with nothing left in Differences keeps
@@ -71,9 +64,6 @@ function Compare-PEState
         [AllowNull()]
         [AllowEmptyCollection()]
         [object[]]$Decisions = @(),
-
-        [ValidateRange(0.0, 1.0)]
-        [double]$RenameThreshold = 0.8,
 
         [AllowNull()]
         [AllowEmptyCollection()]
@@ -243,10 +233,7 @@ function Compare-PEState
     }
     $staleHint = 'Accepted risk needs another look: the standard has changed.'
 
-    # 3. Ambiguous, Changed, and Missing/TargetOnly candidates (grouped by lower-cased type for rename matching).
-    $missingByType = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $targetOnlyByType = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new([System.StringComparer]::OrdinalIgnoreCase)
-
+    # 3. Ambiguous, Changed, Missing and TargetOnly findings.
     $typesWithPaths = [System.Collections.Generic.Dictionary[string, bool]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $builtInTypes = [System.Collections.Generic.HashSet[string]]::new([string[]]@((Get-PEBuiltInResource).Keys), [System.StringComparer]::OrdinalIgnoreCase)
     $blueprintExportedAt = Get-PEMetaValue -Meta $Blueprint.Meta -Name 'ExportedAt'
@@ -411,12 +398,7 @@ function Compare-PEState
         }
         else
         {
-            $type = [string]$first.ResourceType
-            if (-not $missingByType.ContainsKey($type))
-            {
-                $missingByType[$type] = [System.Collections.Generic.List[object]]::new()
-            }
-            $missingByType[$type].Add($first)
+            $findings.Add((New-PEFinding -Kind 'Missing' -ResourceType $first.ResourceType -Key $first.Key -Workload (Get-PERecordWorkload -Record $first) -BlueprintRecord $first))
         }
     }
 
@@ -433,15 +415,10 @@ function Compare-PEState
             $findings.Add((New-PEFinding -Kind 'Ambiguous' -ResourceType $first.ResourceType -Key $first.Key -Workload (Get-PERecordWorkload -Record $first) -Hint "Key matches 0 blueprint and $($targetRecords.Count) target records" -BlueprintCount 0 -TargetCount $targetRecords.Count))
             continue
         }
-        $type = [string]$first.ResourceType
-        if (-not $targetOnlyByType.ContainsKey($type))
-        {
-            $targetOnlyByType[$type] = [System.Collections.Generic.List[object]]::new()
-        }
-        $targetOnlyByType[$type].Add($first)
+        $findings.Add((New-PEFinding -Kind 'TargetOnly' -ResourceType $first.ResourceType -Key $first.Key -Workload (Get-PERecordWorkload -Record $first) -TargetRecord $first))
     }
 
-    # 4. Decisions (applied in step 6; Unmanaged keys are also needed by the rename check in step 5).
+    # 4. Decisions (applied in step 5).
     $noiseByType = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $unmanaged = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     $excludedHere = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
@@ -475,74 +452,7 @@ function Compare-PEState
         }
     }
 
-    # Unmanaged TargetOnly records are known and deliberately kept: they are never rename candidates (as in the quick
-    # scan), so marking a lookalike Unmanaged leaves the similar Missing record creatable. They stay TargetOnly.
-    if ($unmanaged.Count -gt 0)
-    {
-        foreach ($type in @($targetOnlyByType.get_Keys()))
-        {
-            $kept = [System.Collections.Generic.List[object]]::new()
-            foreach ($record in $targetOnlyByType[$type])
-            {
-                if ($unmanaged.Contains((Get-PEMatchKey -ResourceType $record.ResourceType -Key $record.Key)))
-                {
-                    $findings.Add((New-PEFinding -Kind 'TargetOnly' -ResourceType $record.ResourceType -Key $record.Key -Workload (Get-PERecordWorkload -Record $record) -TargetRecord $record))
-                }
-                else
-                {
-                    $kept.Add($record)
-                }
-            }
-            if ($kept.Count -eq 0)
-            {
-                [void]$targetOnlyByType.Remove($type)
-            }
-            else
-            {
-                $targetOnlyByType[$type] = $kept
-            }
-        }
-    }
-
-    # 5. Rename detection per type, then the Missing / TargetOnly / PossibleRename findings.
-    foreach ($type in $missingByType.get_Keys())
-    {
-        $missingList = $missingByType[$type]
-        $missingHints = $null
-        $skipped = $false
-        if ($targetOnlyByType.ContainsKey($type))
-        {
-            $targetList = $targetOnlyByType[$type]
-            $rename = Find-PERenameCandidate -Missing $missingList.ToArray() -TargetOnly $targetList.ToArray() -Threshold $RenameThreshold
-            $missingHints = $rename.MissingHints
-            $skipped = $rename.Skipped
-            for ($j = 0; $j -lt $targetList.Count; $j++)
-            {
-                $record = $targetList[$j]
-                $kind = if ($rename.TargetHints[$j]) { 'PossibleRename' } else { 'TargetOnly' }
-                $hint = if ($skipped) { $script:PERenameSkippedHint } else { $rename.TargetHints[$j] }
-                $findings.Add((New-PEFinding -Kind $kind -ResourceType $record.ResourceType -Key $record.Key -Workload (Get-PERecordWorkload -Record $record) -Hint $hint -TargetRecord $record))
-            }
-            [void]$targetOnlyByType.Remove($type)
-        }
-        for ($i = 0; $i -lt $missingList.Count; $i++)
-        {
-            $record = $missingList[$i]
-            $kind = if ($missingHints -and $missingHints[$i]) { 'PossibleRename' } else { 'Missing' }
-            $hint = if ($skipped) { $script:PERenameSkippedHint } elseif ($missingHints) { $missingHints[$i] } else { $null }
-            $findings.Add((New-PEFinding -Kind $kind -ResourceType $record.ResourceType -Key $record.Key -Workload (Get-PERecordWorkload -Record $record) -Hint $hint -BlueprintRecord $record))
-        }
-    }
-    # Types with TargetOnly records and no Missing record.
-    foreach ($list in $targetOnlyByType.Values)
-    {
-        foreach ($record in $list)
-        {
-            $findings.Add((New-PEFinding -Kind 'TargetOnly' -ResourceType $record.ResourceType -Key $record.Key -Workload (Get-PERecordWorkload -Record $record) -TargetRecord $record))
-        }
-    }
-
-    # 6. Apply the decisions.
+    # 5. Apply the decisions.
     $result = [System.Collections.Generic.List[object]]::new()
     foreach ($finding in $findings)
     {
@@ -619,8 +529,7 @@ function Compare-PEState
             }
         }
         # Unmanaged covers only objects that exist in the target and not in the blueprint.
-        $isTargetSide = $finding.Kind -eq 'TargetOnly' -or ($finding.Kind -eq 'PossibleRename' -and $null -ne $finding.TargetRecord)
-        if ($isTargetSide -and $null -ne $finding.Key -and $unmanaged.Contains((Get-PEMatchKey -ResourceType $finding.ResourceType -Key $finding.Key)))
+        if ($finding.Kind -eq 'TargetOnly' -and $null -ne $finding.Key -and $unmanaged.Contains((Get-PEMatchKey -ResourceType $finding.ResourceType -Key $finding.Key)))
         {
             $finding.State = 'Unmanaged'
         }

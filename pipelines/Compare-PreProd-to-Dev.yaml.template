@@ -39,6 +39,7 @@ variables:
 
 jobs:
   - job: CompareAndBuild
+    timeoutInMinutes: 720
     # The pool is chosen from the tenant (needs pwsh 7.6+ and local admin): a pipeline variable set from the settings when the YAML is compiled, so it is not something a person queuing the run can change.
     pool:
       name: ${{ variables.poolName }}
@@ -123,6 +124,8 @@ jobs:
           PE_FROM_RUN: $(FROM_RUN)
           PE_TO_RUN: $(TO_RUN)
 
-      # The drift report and the generated configuration text, for review.
+      # The drift report and the generated configuration text, for review. Published even when the compare step failed, so whatever it
+      # wrote (and compare-error.txt, saying why) is kept rather than lost with the run.
       - publish: $(Build.ArtifactStagingDirectory)/compare
         artifact: DriftReport
+        condition: succeededOrFailed()

@@ -84,9 +84,12 @@ function Invoke-PEExportComparison
     $upload = @{ Tenant = 'target'; File = $files; TenantDomain = $TargetTenantDomain; DataRoot = $DataRoot }
     if ($completeNames.Count) { $upload.CompleteWorkload = $completeNames }
     New-PEUploadCheck @upload | Out-Null
+    Write-PEProgress 'Target export stored as an upload check.'
 
     $check = Get-PECheck -Latest -Kind Full -Tenant 'target' -DataRoot $DataRoot
     $blueprint = Get-PEBlueprint -Name 'target' -DataRoot $DataRoot
+    Write-PEProgress "Comparing $(@($blueprint.Records).Count) source records with $(@($check.State.Records).Count) target records..."
     $findings = @(Compare-PEState -Blueprint $blueprint -Target $check.State -Decisions @($Decision) -WarningAction SilentlyContinue)
+    Write-PEProgress "Compared: $($findings.Count) findings."
     [pscustomobject]@{ Findings = $findings; Check = $check; Blueprint = $blueprint; DataRoot = $DataRoot; SourceState = $SourceState }
 }

@@ -283,13 +283,13 @@ Describe 'Blueprints' {
             Test-Path (Join-Path $script:Temp 'blueprints\main\v0002.json') | Should -BeFalse
         }
 
-        It 'rejects a real PossibleRename produced by the comparison' {
+        It 'reports a rename as a Missing and a TargetOnly item, never PossibleRename' {
             $mk = { param ($k) New-TestRecord -Key $k -Props @{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 } }
             Initialize-PEBlueprint -Name 'main' -State (New-TestState -Records @((& $mk 'old'))) -DataRoot $script:Temp | Out-Null
             $master = New-TestState -Records @((& $mk 'new'))
             $f = @(Get-PEBlueprintChange -Name 'main' -MasterState $master -DataRoot $script:Temp)
-            @($f | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 2
-            { Approve-PEBlueprintChange -Name 'main' -MasterState $master -Accept $f -Reason 'x' -DataRoot $script:Temp } | Should -Throw '*resolve*first*'
+            @($f | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 0
+            @($f.Kind | Sort-Object) | Should -Be @('Missing', 'TargetOnly')
         }
     }
 }

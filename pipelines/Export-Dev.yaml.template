@@ -3,6 +3,14 @@ name: 'Dev-${{ parameters.workload }}-v$(Rev:r)'
 
 trigger: none
 
+schedules:
+  - cron: "0 21 * * *"
+    displayName: "Daily Dev Export"
+    branches:
+      include:
+      - develop
+    always: true
+
 # Dev's tenant, Key Vault and app id are in pipelines/config/Dev.psd1, read by the script.
 parameters:
   - name: workload

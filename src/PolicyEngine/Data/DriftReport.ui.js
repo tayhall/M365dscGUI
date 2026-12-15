@@ -29,7 +29,8 @@
   var ARROW_TO = String.fromCharCode(0x2192);
   var DOT = ' ' + String.fromCharCode(0xb7) + ' ';
   var STORE_KEY = 'pe-drift-report:' + data.Meta.ReportId;
-  var KIND_CHIPS = ['Create', 'Update', 'Remove', 'Cannot', 'NotCompared'];
+  var KIND_CHIPS = ['Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Identical'];
+  var KIND_TEXT = { Other: 'Other drift', Cannot: 'Cannot be approved', NotCompared: 'Not compared', Identical: 'Identical' };
 
   // ---- state ---------------------------------------------------------------------------------------------------------------------
   var S = {
@@ -49,6 +50,41 @@
   var typeNodes = {};
   var workloadNodes = {};
   tree.forEach(function (w) { workloadNodes[w.name] = w; w.types.forEach(function (t) { typeNodes[t.ResourceType] = t; }); });
+
+  // ---- the identical resources: a gzip + base64 block that is opened when it is first needed ------------------------------------------
+  var identicalElement = document.getElementById('report-identical');
+  var identicalText = identicalElement ? identicalElement.textContent.trim() : '';
+  var identicalPromise = null;
+  var identicalReady = identicalText === '';
+
+  function attachIdentical(entries) {
+    entries.forEach(function (entry) {
+      var item = R.identicalItem(data, entry);
+      itemById[item.Id] = item;
+      if (typeNodes[item.ResourceType]) { typeNodes[item.ResourceType].identicalItems.push(item); }
+    });
+    identicalReady = true;
+  }
+
+  function base64Bytes(text) {
+    var binary = window.atob(text);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i += 1) { bytes[i] = binary.charCodeAt(i); }
+    return bytes;
+  }
+
+  // Resolves when the identical resources are in the page; rejects with a message when this browser cannot open them.
+  function ensureIdentical() {
+    if (identicalReady) { return Promise.resolve(); }
+    if (identicalPromise) { return identicalPromise; }
+    if (typeof DecompressionStream !== 'function' || typeof Response !== 'function' || typeof Blob !== 'function') {
+      return Promise.reject(new Error('This browser cannot open the identical resources (it needs DecompressionStream: a current Edge, Chrome, Firefox or Safari).'));
+    }
+    identicalPromise = new Response(new Blob([base64Bytes(identicalText)]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+      .then(function (json) { attachIdentical(JSON.parse(json)); })
+      .catch(function (error) { identicalPromise = null; throw new Error('The identical resources could not be opened: ' + error.message); });
+    return identicalPromise;
+  }
 
   // ---- persistence (only a convenience: the page works without it) -----------------------------------------------------------------
   function loadState() {
@@ -117,7 +153,7 @@
   // The filter for "select all": kinds that have no checkboxes (Cannot, Not compared) select nothing.
   function filterForSelect(extra) {
     var f = S.filter;
-    var kind = (f.kind === 'Cannot' || f.kind === 'NotCompared') ? '__none__' : f.kind;
+    var kind = (f.kind === 'Cannot' || f.kind === 'NotCompared' || f.kind === 'Identical' || f.kind === 'Other') ? '__none__' : f.kind;
     var out = { workload: f.workload, type: f.type, kind: kind, text: f.text };
     Object.keys(extra || {}).forEach(function (key) { out[key] = extra[key]; });
     return out;
@@ -164,9 +200,9 @@
 
   function chips(counts) {
     var out = [];
-    [['Create', 'create'], ['Update', 'update'], ['Remove', 'remove'], ['Cannot', 'cannot']].forEach(function (pair) {
+    [['Identical', 'identical'], ['Create', 'create'], ['Update', 'update'], ['Remove', 'remove'], ['Other', 'cannot'], ['Cannot', 'cannot']].forEach(function (pair) {
       if (counts[pair[0]] > 0) {
-        out.push(h('span', { 'class': 'chip-n ' + pair[1], text: counts[pair[0]] + ' ' + (pair[0] === 'Cannot' ? 'cannot approve' : label(pair[0]).toLowerCase()) }));
+        out.push(h('span', { 'class': 'chip-n ' + pair[1], text: counts[pair[0]] + ' ' + (pair[0] === 'Cannot' ? 'cannot approve' : pair[0] === 'Other' ? 'other drift' : label(pair[0]).toLowerCase()) }));
       }
     });
     return out;
@@ -205,20 +241,24 @@
   function viewOverview() {
     var t = data.Totals;
     var m = data.Meta;
+    var cannot = t.CannotApprove || 0;
     var wrap = h('div', {}, [
       h('h1', { text: 'Overview' }),
       h('p', { 'class': 'muted', text: SRC + ' compared with ' + TGT + '. ' + SRC + ' export: run ' + m.Source.Run + ', ' + m.Source.ExportedAt + '. ' + TGT + ' export: run ' + m.Target.Run + ', ' + m.Target.ExportedAt + '. Generated ' + m.GeneratedUtc + '. Microsoft365DSC ' + m.ModuleVersion + '.' }),
       h('div', { 'class': 'cards' }, [
-        statCard('Total', t.Total), statCard('Matching', t.Matching, 'good'),
-        statCard(label('Create'), t.Create, 'create', reviewRoute({ kind: 'Create' })),
-        statCard(label('Update'), t.Update, 'update', reviewRoute({ kind: 'Update' })),
-        statCard(label('Remove'), t.Remove, 'remove', reviewRoute({ kind: 'Remove' })),
-        statCard('Cannot be approved', t.CannotApprove, 'cannot', reviewRoute({ kind: 'Cannot' })),
+        statCard('Total', t.Total),
+        statCard('Identical', t.Matching, 'good', t.Matching > 0 ? reviewRoute({ kind: 'Identical' }) : null),
+        statCard(label('Create'), t.Missing, 'create', reviewRoute({ kind: 'Create' })),
+        statCard(label('Update'), t.Different, 'update', reviewRoute({ kind: 'Update' })),
+        statCard(label('Remove'), t.OnlyTarget, 'remove', reviewRoute({ kind: 'Remove' })),
+        t.Other > 0 ? statCard('Other drift', t.Other, 'cannot', reviewRoute({ kind: 'Other' })) : null,
         statCard('Not compared', t.NotCompared || 0, 'cannot', reviewRoute({ kind: 'NotCompared' }))
-      ])
+      ]),
+      h('p', { 'class': 'muted small', text: 'Every number counts resources (a group, a policy, a user), not properties. Total = Identical + ' + label('Create') + ' + ' + label('Update') + ' + ' + label('Remove') + (t.Other > 0 ? ' + Other drift' : '') + '; Not compared is not in Total.' }),
+      cannot > 0 ? h('p', { 'class': 'muted small' }, [link(reviewRoute({ kind: 'Cannot' }), plural(cannot, 'drifted resource', 'drifted resources') + ' cannot be approved'), ' (they are included in the numbers above).']) : null
     ]);
 
-    var head = h('tr', {}, ['Workload', SRC + ' records', TGT + ' records', label('Create'), label('Update'), label('Remove'), 'Cannot approve', 'Not compared', 'Selected']
+    var head = h('tr', {}, ['Workload', SRC + ' records', TGT + ' records', 'Identical', label('Create'), label('Update'), label('Remove'), 'Other drift', 'Cannot approve', 'Not compared', 'Selected']
       .map(function (title, i) { return h('th', { 'class': i === 0 ? '' : 'n', text: title }); }));
     var body = tree.map(function (w) {
       var c = w.counts;
@@ -227,19 +267,21 @@
       return h('tr', {}, [
         h('td', {}, [link(reviewRoute({ workload: w.name }), w.name), h('span', { 'class': 'muted small', text: '  ' + plural(w.types.length, 'type', 'types') })]),
         h('td', { 'class': 'n', text: String(w.source) }), h('td', { 'class': 'n', text: String(w.target) }),
+        numberCell(c.Identical, reviewRoute({ workload: w.name, kind: 'Identical' })),
         numberCell(c.Create, reviewRoute({ workload: w.name, kind: 'Create' })), numberCell(c.Update, reviewRoute({ workload: w.name, kind: 'Update' })),
-        numberCell(c.Remove, reviewRoute({ workload: w.name, kind: 'Remove' })), numberCell(c.Cannot, reviewRoute({ workload: w.name, kind: 'Cannot' })),
+        numberCell(c.Remove, reviewRoute({ workload: w.name, kind: 'Remove' })), numberCell(c.Other, reviewRoute({ workload: w.name, kind: 'Other' })),
+        numberCell(c.Cannot, reviewRoute({ workload: w.name, kind: 'Cannot' })),
         numberCell(c.NotCompared, reviewRoute({ workload: w.name, kind: 'NotCompared' })), sel
       ]);
     });
     var all = tree.reduce(function (acc, w) { acc.source += w.source; acc.target += w.target; return acc; }, { source: 0, target: 0 });
     body.push(h('tr', { 'class': 'total' }, [h('td', { text: 'All workloads' }), h('td', { 'class': 'n', text: String(all.source) }), h('td', { 'class': 'n', text: String(all.target) }),
-      h('td', { 'class': 'n', text: String(t.Create) }), h('td', { 'class': 'n', text: String(t.Update) }), h('td', { 'class': 'n', text: String(t.Remove) }),
-      h('td', { 'class': 'n', text: String(t.CannotApprove) }), h('td', { 'class': 'n', text: String(t.NotCompared || 0) }), h('td', { 'class': 'n', text: '' })]));
+      h('td', { 'class': 'n', text: String(t.Matching) }), h('td', { 'class': 'n', text: String(t.Missing) }), h('td', { 'class': 'n', text: String(t.Different) }), h('td', { 'class': 'n', text: String(t.OnlyTarget) }),
+      h('td', { 'class': 'n', text: String(t.Other) }), h('td', { 'class': 'n', text: String(cannot) }), h('td', { 'class': 'n', text: String(t.NotCompared || 0) }), h('td', { 'class': 'n', text: '' })]));
 
     wrap.appendChild(h('section', { 'class': 'panel' }, [
       h('h2', { text: 'By workload' }),
-      h('p', { 'class': 'muted', text: 'Pick a workload or a number to review the resource types and items behind it. Matching resources are only counted.' }),
+      h('p', { 'class': 'muted', text: 'Pick a workload or a number to review the resource types and items behind it, identical ones included.' }),
       h('div', { 'class': 'tablewrap' }, [h('table', { 'class': 'grid' }, [h('thead', {}, [head]), h('tbody', {}, body)])])
     ]));
     if (data.Items.length === 0) {
@@ -253,7 +295,9 @@
     var f = S.filter;
     var list;
     if (f.kind === 'NotCompared') { list = node.notCompared; }
+    else if (f.kind === 'Identical') { list = node.identicalItems; }
     else if (f.kind === 'Cannot') { list = node.items.filter(function (i) { return !i.Approvable; }); }
+    else if (f.kind === 'Other') { list = node.items.filter(function (i) { return !i.Action; }); }
     else if (f.kind) { list = node.items.filter(function (i) { return i.Action === f.kind; }); }
     else { list = node.items; }
     if (f.text) {
@@ -266,6 +310,14 @@
   function isOpenW(name) { return S.openW[name] !== undefined ? S.openW[name] : !!S.filter.workload; }
   function isOpenT(type) { return S.openT[type] !== undefined ? S.openT[type] : !!S.filter.type; }
 
+  function propertyNote(item) {
+    var s = R.propertySummary(item);
+    if (s.total === 0) { return ''; }
+    if (item.Kind === 'Identical') { return plural(s.total, 'property', 'properties') + ' compared, none differ'; }
+    if (item.Action === 'Update') { return s.different + ' of ' + plural(s.total, 'property', 'properties') + ' differ'; }
+    return plural(s.total, 'property', 'properties');
+  }
+
   function itemRow(item) {
     var box = null;
     if (item.Approvable) {
@@ -274,25 +326,30 @@
       box.addEventListener('change', function () { setSelected([item.Id], box.checked); });
       rowInputs[item.Id] = box;
     }
-    var kind = item.NotCompared ? 'cannot' : (item.Action || 'cannot').toLowerCase();
+    var identical = item.Kind === 'Identical';
+    var kind = identical ? 'identical' : item.NotCompared ? 'cannot' : (item.Action || 'cannot').toLowerCase();
     var changed = item.Differences.slice(0, 3).map(function (d) { return d.Property; }).join(', ') + (item.Differences.length > 3 ? ', +' + (item.Differences.length - 3) : '');
+    var note = propertyNote(item);
     var line = h('div', { 'class': 'row' }, [
       h('span', { 'class': 'pick' }, [box]),
-      h('span', { 'class': 'badge ' + kind, text: item.NotCompared ? item.Kind : label(item.Action) }),
+      h('span', { 'class': 'badge ' + kind, text: identical ? 'Identical' : item.NotCompared ? item.Kind : label(item.Action) }),
       h('span', { 'class': 'key', text: item.Key ? item.Key : (item.NotCompared ? '(whole type)' : '(no key)') }),
       item.Differences.length ? h('span', { 'class': 'muted small', text: 'differs: ' + changed }) : null,
+      note ? h('span', { 'class': 'muted small', text: note }) : null,
       item.Props && item.Props.length ? link({ view: 'item', id: item.Id }, 'Details', 'lnk detail') : null
     ]);
     var node = h('div', { 'class': 'item' }, [line]);
-    if (!item.Approvable) { node.appendChild(h('div', { 'class': 'reason', text: (item.NotCompared ? '' : 'Cannot be approved: ') + item.Reason })); }
+    if (!item.Approvable && !identical) { node.appendChild(h('div', { 'class': 'reason', text: (item.NotCompared ? '' : 'Cannot be approved: ') + item.Reason })); }
     return node;
   }
+
+  function noPicker() { return S.filter.kind === 'NotCompared' || S.filter.kind === 'Identical'; }
 
   function typeSection(typeNode, items) {
     var open = isOpenT(typeNode.ResourceType);
     var count = h('span', { 'class': 'selcount' });
     var head = h('div', { 'class': 'thead' }, [
-      h('span', { 'class': 'pick' }, [S.filter.kind === 'NotCompared' ? null : groupBox({ type: typeNode.ResourceType }, count)]),
+      h('span', { 'class': 'pick' }, [noPicker() ? null : groupBox({ type: typeNode.ResourceType }, count)]),
       h('button', { type: 'button', 'class': 'toggle', 'aria-expanded': open ? 'true' : 'false', text: (open ? ARROW_OPEN : ARROW_CLOSED) + ' ' + typeNode.ResourceType,
         on: { click: function () { S.openT[typeNode.ResourceType] = !open; if (!S.shown[typeNode.ResourceType]) { S.shown[typeNode.ResourceType] = PAGE; } renderTree(); } } }),
       h('span', { 'class': 'totals', text: SRC + ' ' + typeNode.source + DOT + TGT + ' ' + typeNode.target + DOT + typeNode.counts.Drift + ' drifted' })
@@ -315,7 +372,7 @@
     var open = isOpenW(node.name);
     var count = h('span', { 'class': 'selcount' });
     var head = h('div', { 'class': 'whead' }, [
-      h('span', { 'class': 'pick' }, [S.filter.kind === 'NotCompared' ? null : groupBox({ workload: node.name }, count)]),
+      h('span', { 'class': 'pick' }, [noPicker() ? null : groupBox({ workload: node.name }, count)]),
       h('button', { type: 'button', 'class': 'toggle wname', 'aria-expanded': open ? 'true' : 'false', text: (open ? ARROW_OPEN : ARROW_CLOSED) + ' ' + node.name,
         on: { click: function () { S.openW[node.name] = !open; renderTree(); } } }),
       h('span', { 'class': 'totals', text: SRC + ' ' + node.source + DOT + TGT + ' ' + node.target + DOT + plural(node.types.length, 'type', 'types') })
@@ -334,6 +391,14 @@
     groupRefs = [];
     clear(els.tree);
     var f = S.filter;
+    if (f.kind === 'Identical' && !identicalReady) {
+      els.tree.appendChild(h('p', { 'class': 'empty', text: 'Opening the identical resources...' }));
+      var wanted = f.kind;
+      ensureIdentical().then(function () { if (S.filter.kind === wanted && els.tree.isConnected) { renderTree(); } },
+        function (error) { clear(els.tree); els.tree.appendChild(h('p', { 'class': 'empty', text: error.message })); });
+      refreshSelectionUi();
+      return;
+    }
     var shownWorkloads = 0;
     tree.forEach(function (w) {
       if (f.workload && w.name !== f.workload) { return; }
@@ -348,7 +413,7 @@
       els.tree.appendChild(workloadSection(w, visible));
     });
     if (shownWorkloads === 0) {
-      els.tree.appendChild(h('p', { 'class': 'empty', text: data.Items.length === 0 ? 'No drift: ' + TGT + ' matches ' + SRC + ' for everything compared. Nothing to approve.' : 'Nothing matches the filters.' }));
+      els.tree.appendChild(h('p', { 'class': 'empty', text: data.Items.length === 0 && !f.kind && !f.text ? 'No drift: ' + TGT + ' matches ' + SRC + ' for everything compared. Nothing to approve.' : 'Nothing matches the filters.' }));
     }
     refreshSelectionUi();
   }
@@ -361,21 +426,23 @@
 
   function buildControls() {
     var workloadSelect = h('select', { 'aria-label': 'Workload', on: { change: function () { navigateFilter({ workload: workloadSelect.value, type: '' }); } } },
-      [h('option', { value: '', text: 'All workloads' })].concat(tree.map(function (w) { return h('option', { value: w.name, text: w.name + ' (' + w.counts.Drift + ' drifted)' }); })));
+      [h('option', { value: '', text: 'All workloads' })].concat(tree.map(function (w) { return h('option', { value: w.name, text: w.name + ' (' + w.counts.Drift + ' drifted, ' + w.counts.Identical + ' identical)' }); })));
     workloadSelect.value = S.filter.workload;
     var typesForSelect = [];
     tree.forEach(function (w) {
       if (!S.filter.workload || w.name === S.filter.workload) {
-        w.types.forEach(function (t) { if (t.counts.Drift + t.counts.NotCompared > 0) { typesForSelect.push(t); } });
+        w.types.forEach(function (t) { if (t.counts.Drift + t.counts.NotCompared + t.counts.Identical > 0) { typesForSelect.push(t); } });
       }
     });
     var typeSelect = h('select', { 'aria-label': 'Resource type', on: { change: function () { navigateFilter({ type: typeSelect.value }); } } },
-      [h('option', { value: '', text: 'All resource types' })].concat(typesForSelect.map(function (t) { return h('option', { value: t.ResourceType, text: t.ResourceType + ' (' + (t.counts.Drift + t.counts.NotCompared) + ')' }); })));
+      [h('option', { value: '', text: 'All resource types' })].concat(typesForSelect.map(function (t) {
+        return h('option', { value: t.ResourceType, text: t.ResourceType + ' (' + (t.counts.Drift + t.counts.NotCompared) + ' drifted, ' + t.counts.Identical + ' identical)' });
+      })));
     typeSelect.value = S.filter.type;
     var search = h('input', { type: 'search', placeholder: 'Search keys', 'aria-label': 'Search keys', value: S.filter.text });
     search.addEventListener('input', function () { S.filter.text = search.value; renderTree(); });
     var kindButtons = KIND_CHIPS.map(function (kind) {
-      var text = kind === 'Cannot' ? 'Cannot be approved' : kind === 'NotCompared' ? 'Not compared' : label(kind);
+      var text = KIND_TEXT[kind] || label(kind);
       return h('button', { type: 'button', 'class': 'chip', 'aria-pressed': S.filter.kind === kind ? 'true' : 'false', text: text,
         on: { click: function () { navigateFilter({ kind: S.filter.kind === kind ? '' : kind }); } } });
     });
@@ -407,7 +474,7 @@
     if (S.filter.type) { trail.push({ text: S.filter.type }); }
     wrap.appendChild(crumbs(trail));
     wrap.appendChild(h('h1', { text: 'Review' }));
-    wrap.appendChild(h('p', { 'class': 'muted', text: 'Open a workload, then a resource type, and tick what to apply. Open Details on an item to see every property of both exports.' }));
+    wrap.appendChild(h('p', { 'class': 'muted', text: 'Open a workload, then a resource type, and tick what to apply. Open Details on any item, identical ones too, to see every property of both exports.' }));
     wrap.appendChild(buildControls());
     els.tree = h('div', { 'class': 'tree' });
     wrap.appendChild(els.tree);
@@ -446,20 +513,31 @@
       { text: item.ResourceType, route: reviewRoute({ workload: wl, type: item.ResourceType }) }, { text: item.Key || '(no key)' }];
     var wrap = h('div', {}, [crumbs(trail)]);
     wrap.appendChild(h('h1', { 'class': 'mono-title', text: item.Key || item.ResourceType }));
-    var kindClass = item.NotCompared ? 'cannot' : (item.Action || 'cannot').toLowerCase();
-    var status = [h('span', { 'class': 'badge ' + kindClass, text: item.NotCompared ? item.Kind : label(item.Action) }), h('span', { 'class': 'muted', text: item.ResourceType + DOT + wl })];
+    var identical = item.Kind === 'Identical';
+    var kindClass = identical ? 'identical' : item.NotCompared ? 'cannot' : (item.Action || 'cannot').toLowerCase();
+    var status = [h('span', { 'class': 'badge ' + kindClass, text: identical ? 'Identical' : item.NotCompared ? item.Kind : label(item.Action) }), h('span', { 'class': 'muted', text: item.ResourceType + DOT + wl })];
     if (item.Approvable) {
       itemBox = h('input', { type: 'checkbox', 'aria-label': 'Approve ' + item.Action + ' ' + item.Key, checked: !!S.selection[item.Id], disabled: isRemovalLocked(item) });
       itemBox.addEventListener('change', function () { setSelected([item.Id], itemBox.checked); });
       status.push(h('label', { 'class': 'inline' }, [itemBox, ' Approve this ' + item.Action.toLowerCase() + (isRemovalLocked(item) ? ' (turn on "Include removals" in Review first)' : '')]));
     }
     wrap.appendChild(h('div', { 'class': 'status' }, status));
-    if (!item.Approvable) { wrap.appendChild(h('p', { 'class': 'reason', text: (item.NotCompared ? '' : 'Cannot be approved: ') + item.Reason })); }
+    if (!item.Approvable && !identical) { wrap.appendChild(h('p', { 'class': 'reason', text: (item.NotCompared ? '' : 'Cannot be approved: ') + item.Reason })); }
 
     var what = item.Action === 'Create' ? 'This resource exists in ' + SRC + ' but not in ' + TGT + '. Approving it creates it in ' + TGT + ' with these properties.'
       : item.Action === 'Remove' ? 'This resource exists in ' + TGT + ' but not in ' + SRC + '. Approving it removes it from ' + TGT + '.'
-      : item.Action === 'Update' ? 'Both exports have this resource. Approving it sets the ' + TGT + ' resource to the ' + SRC + ' definition, except properties you keep.' : '';
+      : item.Action === 'Update' ? 'Both exports have this resource. Approving it sets the ' + TGT + ' resource to the ' + SRC + ' definition, except properties you keep.'
+      : identical ? 'Both exports have this resource and nothing differs. Every property of both is shown below.' : '';
     if (what) { wrap.appendChild(h('p', { 'class': 'muted', text: what })); }
+    var summary = R.propertySummary(item);
+    if (summary.total > 0) {
+      var parts = [plural(summary.total, 'property', 'properties') + ' compared'];
+      if (summary.different > 0) { parts.push(summary.different + ' different'); }
+      if (summary.onlyOne > 0) { parts.push(summary.onlyOne + ' on one side only'); }
+      if (summary.same > 0) { parts.push(summary.same + ' the same'); }
+      if (summary.other > 0) { parts.push(summary.other + ' not enforced'); }
+      wrap.appendChild(h('p', { 'class': 'muted', text: parts.join(DOT) }));
+    }
 
     var differing = item.Props.filter(function (p) { return p.State !== 'same' && p.State !== 'ignored'; }).length;
     var mode = S.propView || (differing > 0 ? 'differences' : 'all');
@@ -563,7 +641,18 @@
 
   function render(keepScroll) {
     var route = R.parseRoute(window.location.hash);
-    if (route.view === 'item' && !itemById[route.id]) { route = OVERVIEW; }
+    if (route.view === 'item' && !itemById[route.id]) {
+      if (!identicalReady && route.id.indexOf('Identical|') === 0) {
+        // An identical resource opened from a link: the block is opened first.
+        var wantedHash = window.location.hash;
+        clear(els.main);
+        els.main.appendChild(h('p', { 'class': 'empty', text: 'Opening the identical resources...' }));
+        ensureIdentical().then(function () { if (window.location.hash === wantedHash) { render(keepScroll); } },
+          function (error) { clear(els.main); els.main.appendChild(h('p', { 'class': 'empty', text: error.message })); });
+        return;
+      }
+      route = OVERVIEW;
+    }
     if (route.view === 'review') {
       S.filter = {
         workload: workloadNodes[route.workload] ? route.workload : '',

@@ -259,18 +259,6 @@ Describe 'Compare-PEState' {
         $f[0].Kind | Should -Be 'Ambiguous'
     }
 
-    It 'Ambiguous records never take part in rename matching' {
-        $b = New-TestState -Records @(New-TestRecord -Key 'Old' -Properties ([ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }))
-        $t = New-TestState -Records @(
-            (New-TestRecord -Key 'New' -Properties ([ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 })),
-            (New-TestRecord -Key 'New' -Properties ([ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }))
-        )
-        $f = @(Compare-PEState -Blueprint $b -Target $t)
-        $f.Count | Should -Be 2
-        ($f | Where-Object Key -eq 'Old').Kind | Should -Be 'Missing'
-        ($f | Where-Object Key -eq 'New').Kind | Should -Be 'Ambiguous'
-    }
-
     It 'type in Target.NotChecked yields NotChecked and never Missing' {
         $b = New-TestState -Records @(
             (New-TestRecord -Type 'EXOAvailabilityConfig' -Key 'a'),
@@ -318,178 +306,26 @@ Describe 'Compare-PEState' {
         $f[0].ResourceType | Should -Be 'EXOAvailabilityConfig'
     }
 
-    It 'Missing plus similar TargetOnly of same type become PossibleRename' {
+    It 'a renamed item (same settings, new key) is Missing plus TargetOnly with no hint' {
         $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }
         $b = New-TestState -Records @(New-TestRecord -Key 'Old Name' -Properties $props)
         $t = New-TestState -Records @(New-TestRecord -Key 'New Name' -Properties $props)
         $f = @(Compare-PEState -Blueprint $b -Target $t)
         $f.Count | Should -Be 2
-        $old = $f | Where-Object Key -eq 'Old Name'
-        $new = $f | Where-Object Key -eq 'New Name'
-        $old.Kind | Should -Be 'PossibleRename'
-        $new.Kind | Should -Be 'PossibleRename'
-        $old.Hint | Should -Be 'Possible rename of New Name'
-        $new.Hint | Should -Be 'Possible rename of Old Name'
-        $old.BlueprintRecord | Should -Not -BeNullOrEmpty
-        $old.TargetRecord | Should -BeNullOrEmpty
-        $new.TargetRecord | Should -Not -BeNullOrEmpty
-        $new.BlueprintRecord | Should -BeNullOrEmpty
-    }
-
-    It 'dissimilar Missing and TargetOnly stay separate' {
-        $b = New-TestState -Records @(New-TestRecord -Key 'Old' -Properties ([ordered]@{ A = 1; B = 2; C = 3 }))
-        $t = New-TestState -Records @(New-TestRecord -Key 'New' -Properties ([ordered]@{ A = 9; B = 8; C = 3 }))
-        $f = @(Compare-PEState -Blueprint $b -Target $t)
-        $f.Count | Should -Be 2
-        ($f | Where-Object Key -eq 'Old').Kind | Should -Be 'Missing'
-        ($f | Where-Object Key -eq 'New').Kind | Should -Be 'TargetOnly'
+        ($f | Where-Object Key -eq 'Old Name').Kind | Should -Be 'Missing'
+        ($f | Where-Object Key -eq 'New Name').Kind | Should -Be 'TargetOnly'
         @($f | Where-Object Hint).Count | Should -Be 0
     }
 
-    It 'similar Missing and TargetOnly of different types stay separate' {
-        $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }
-        $b = New-TestState -Records @(New-TestRecord -Type 'AADGroup' -Key 'Old' -Properties $props)
-        $t = New-TestState -Records @(New-TestRecord -Type 'AADApplication' -Key 'New' -Properties $props)
+    It 'many Missing and TargetOnly records of one type all stay Missing and TargetOnly with no hint' {
+        # 4,001 x 5 = 20,005 pairs: over the old rename-check bound (20,000), which put a hint on every one of them and blocked approval.
+        $props = [ordered]@{ SecurityEnabled = $true; MailEnabled = $false; GroupTypes = @() }
+        $b = New-TestState -Records @(1..4001 | ForEach-Object { New-TestRecord -Key "Prod$_" -Properties $props })
+        $t = New-TestState -Records @(1..5 | ForEach-Object { New-TestRecord -Key "Dev$_" -Properties $props })
         $f = @(Compare-PEState -Blueprint $b -Target $t)
-        @($f | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 0
-    }
-
-    It 'similarity at exactly the threshold is a rename and just below is not' {
-        # 5 properties in the union (DisplayName + A..D); 4 equal = 0.8.
-        $b = New-TestState -Records @(New-TestRecord -Key 'Old' -Properties ([ordered]@{ A = 1; B = 2; C = 3; D = 4 }))
-        $t = New-TestState -Records @(New-TestRecord -Key 'New' -Properties ([ordered]@{ A = 1; B = 2; C = 3; D = 4 }))
-        @(Compare-PEState -Blueprint $b -Target $t | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 2
-        @(Compare-PEState -Blueprint $b -Target $t -RenameThreshold 0.81 | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 0
-    }
-
-    It 'Missing A similar to both T1 and T2 makes all three PossibleRename, each naming its counterparts' {
-        $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9; J = 10; K = 11; L = 12; M = 13; N = 14; O = 15; P = 16; Q = 17; R = 18; S = 19 }
-        # Union is DisplayName + A..S (20); 19 equal = 0.95 against both targets.
-        $b = New-TestState -Records @(New-TestRecord -Key 'A' -Properties $props)
-        $t = New-TestState -Records @(
-            (New-TestRecord -Key 'T1' -Properties $props),
-            (New-TestRecord -Key 'T2' -Properties $props)
-        )
-        $f = @(Compare-PEState -Blueprint $b -Target $t)
-        $f.Count | Should -Be 3
-        @($f | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 3
-        @($f | Where-Object Kind -eq 'TargetOnly').Count | Should -Be 0
-        ($f | Where-Object Key -eq 'A').Hint | Should -Be 'Possible rename of T1, T2'
-        ($f | Where-Object Key -eq 'T1').Hint | Should -Be 'Possible rename of A'
-        ($f | Where-Object Key -eq 'T2').Hint | Should -Be 'Possible rename of A'
-    }
-
-    It 'a 2x2 tie makes all four PossibleRename, each hint naming both counterparts' {
-        $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }
-        $b = New-TestState -Records @((New-TestRecord -Key 'Old1' -Properties $props), (New-TestRecord -Key 'Old2' -Properties $props))
-        $t = New-TestState -Records @((New-TestRecord -Key 'New1' -Properties $props), (New-TestRecord -Key 'New2' -Properties $props))
-        $f = @(Compare-PEState -Blueprint $b -Target $t)
-        $f.Count | Should -Be 4
-        @($f | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 4
-        ($f | Where-Object Key -eq 'Old1').Hint | Should -Be 'Possible rename of New1, New2'
-        ($f | Where-Object Key -eq 'Old2').Hint | Should -Be 'Possible rename of New1, New2'
-        ($f | Where-Object Key -eq 'New1').Hint | Should -Be 'Possible rename of Old1, Old2'
-        ($f | Where-Object Key -eq 'New2').Hint | Should -Be 'Possible rename of Old1, Old2'
-    }
-
-    It 'rename hint lists candidates in descending similarity' {
-        # Old~NewB 0.9, Old~NewA 0.8 (union DisplayName + A..I).
-        $b = New-TestState -Records @(New-TestRecord -Key 'Old' -Properties ([ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }))
-        $t = New-TestState -Records @(
-            (New-TestRecord -Key 'NewA' -Properties ([ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 0 })),
-            (New-TestRecord -Key 'NewB' -Properties ([ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }))
-        )
-        $f = @(Compare-PEState -Blueprint $b -Target $t)
-        ($f | Where-Object Key -eq 'Old').Hint | Should -Be 'Possible rename of NewB, NewA'
-    }
-
-    It 'rename hint names at most five candidates and counts the rest' {
-        $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }
-        $b = New-TestState -Records @(New-TestRecord -Key 'Old' -Properties $props)
-        $t = New-TestState -Records @(1..7 | ForEach-Object { New-TestRecord -Key "New$_" -Properties $props })
-        $f = @(Compare-PEState -Blueprint $b -Target $t)
-        ($f | Where-Object Key -eq 'Old').Hint | Should -Be 'Possible rename of New1, New2, New3, New4, New5 and 2 more'
-    }
-
-    It 'two distinct default-heavy records do not match once both-empty and Ensure properties are ignored' {
-        $mk = {
-            param ($key, $description)
-            $p = [ordered]@{ Ensure = 'Present'; Description = $description }
-            foreach ($n in 1..10)
-            {
-                $p["Empty$n"] = @($null, '', @())[$n % 3]
-            }
-            New-TestRecord -Key $key -Properties $p
-        }
-        $b = New-TestState -Records @(& $mk 'Finance' 'money')
-        $t = New-TestState -Records @(& $mk 'Marketing' 'brand')
-        $f = @(Compare-PEState -Blueprint $b -Target $t)
-        ($f | Where-Object Key -eq 'Finance').Kind | Should -Be 'Missing'
-        ($f | Where-Object Key -eq 'Marketing').Kind | Should -Be 'TargetOnly'
-    }
-
-    It 'rename similarity ignores both-empty properties and Ensure' {
-        InModuleScope PolicyEngine {
-            $a = Get-PESimilarityMap -Record ([pscustomobject]@{ Properties = [ordered]@{ Ensure = 'Present'; X = 'a'; Y = 'b'; E1 = $null; E2 = ''; E3 = @() } })
-            $b = Get-PESimilarityMap -Record ([pscustomobject]@{ Properties = [ordered]@{ Ensure = 'Absent'; X = 'a'; Y = 'c'; E1 = @(); E2 = $null } })
-            Get-PESimilarity -A $a -B $b | Should -Be 0.5
-            # Empty on one side only stays in the union as unequal.
-            $c = Get-PESimilarityMap -Record ([pscustomobject]@{ Properties = [ordered]@{ X = 'a'; Y = 'b'; Z = 'z' } })
-            Get-PESimilarity -A $a -B $c | Should -Be (2 / 3)
-        }
-    }
-
-    It 'rename check is skipped with a hint when a type has more pairs than the bound' {
-        InModuleScope PolicyEngine {
-            $saved = $script:PERenameMaxPairs
-            try
-            {
-                $script:PERenameMaxPairs = 3
-                $mk = { param ($k) [pscustomobject]@{ ResourceType = 'AADGroup'; Key = $k; Workload = 'Entra ID'; Properties = [ordered]@{ DisplayName = $k; A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 } } }
-                $b = New-PEState -Records @((& $mk 'O1'), (& $mk 'O2')) -NotChecked @() -Meta @{}
-                $t = New-PEState -Records @((& $mk 'N1'), (& $mk 'N2')) -NotChecked @() -Meta @{}
-                $f = @(Compare-PEState -Blueprint $b -Target $t)
-                @($f | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 0
-                @($f | Where-Object Kind -eq 'Missing').Count | Should -Be 2
-                @($f | Where-Object Kind -eq 'TargetOnly').Count | Should -Be 2
-                $f | ForEach-Object { $_.Hint | Should -Be 'Rename check skipped: too many candidates' }
-
-                $script:PERenameMaxPairs = 4
-                $f = @(Compare-PEState -Blueprint $b -Target $t)
-                @($f | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 4
-            }
-            finally
-            {
-                $script:PERenameMaxPairs = $saved
-            }
-        }
-    }
-
-    It 'rename check at the bound (141 x 141 = 19,881 similar pairs) finishes in under 60 seconds' {
-        InModuleScope PolicyEngine {
-            $script:PERenameMaxPairs | Should -Be 20000
-        }
-        $mk = {
-            param ($prefix)
-            for ($i = 0; $i -lt 141; $i++)
-            {
-                $p = [ordered]@{ Ensure = 'Present'; Enabled = $true; Roles = @('r1', 'r2'); Nested = @{ CIMInstance = 'MSFT_N'; V = 'v' } }
-                foreach ($n in 1..12)
-                {
-                    $p["P$n"] = "same$n"
-                }
-                New-TestRecord -Key "$prefix$i" -Properties $p
-            }
-        }
-        $b = New-TestState -Records @(& $mk 'old')
-        $t = New-TestState -Records @(& $mk 'new')
-        $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        $f = @(Compare-PEState -Blueprint $b -Target $t)
-        $sw.Stop()
-        Write-Host "    rename check at the bound took $([math]::Round($sw.Elapsed.TotalSeconds, 2))s"
-        $sw.Elapsed.TotalSeconds | Should -BeLessThan 60
-        @($f | Where-Object Kind -eq 'PossibleRename').Count | Should -Be 282
-        ($f | Where-Object Key -eq 'old0').Hint | Should -Be 'Possible rename of new0, new1, new10, new100, new101 and 136 more'
+        @($f | Where-Object Kind -eq 'Missing').Count | Should -Be 4001
+        @($f | Where-Object Kind -eq 'TargetOnly').Count | Should -Be 5
+        @($f | Where-Object Hint).Count | Should -Be 0
     }
 
     It 'Unmanaged decision marks a TargetOnly finding Unmanaged' {
@@ -524,7 +360,7 @@ Describe 'Compare-PEState' {
         $changed[0].State | Should -Be 'Open'
     }
 
-    It 'Unmanaged applies to a PossibleRename built from the target side only' {
+    It 'Unmanaged applies to the TargetOnly side only, never to a Missing finding' {
         $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }
         $b = New-TestState -Records @(New-TestRecord -Key 'Old' -Properties $props)
         $t = New-TestState -Records @(New-TestRecord -Key 'New' -Properties $props)
@@ -534,7 +370,7 @@ Describe 'Compare-PEState' {
         ($f | Where-Object Key -eq 'Old').State | Should -Be 'Open'
     }
 
-    It 'an Unmanaged TargetOnly record is never a rename candidate, so the similar Missing record stays Missing' {
+    It 'an Unmanaged TargetOnly record leaves a similar Missing record Missing' {
         $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }
         $b = New-TestState -Records @(New-TestRecord -Key 'Old' -Properties $props)
         $t = New-TestState -Records @(New-TestRecord -Key 'Legacy' -Properties $props)
@@ -547,25 +383,6 @@ Describe 'Compare-PEState' {
         $legacy.Kind | Should -Be 'TargetOnly'
         $legacy.State | Should -Be 'Unmanaged'
         $legacy.Hint | Should -BeNullOrEmpty
-    }
-
-    It 'an Unmanaged TargetOnly record does not count towards the rename pair bound' {
-        InModuleScope PolicyEngine { $script:PERenameMaxPairs = 1 }
-        try
-        {
-            $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }
-            $b = New-TestState -Records @(New-TestRecord -Key 'Old' -Properties $props)
-            $t = New-TestState -Records @((New-TestRecord -Key 'New' -Properties $props), (New-TestRecord -Key 'Legacy' -Properties $props))
-            $d = @(New-TestDecision -Kind 'Unmanaged' -Key 'Legacy')
-            $f = @(Compare-PEState -Blueprint $b -Target $t -Decisions $d)
-            ($f | Where-Object Key -eq 'Old').Hint | Should -Be 'Possible rename of New'
-            ($f | Where-Object Key -eq 'New').Kind | Should -Be 'PossibleRename'
-            ($f | Where-Object Key -eq 'Legacy').Kind | Should -Be 'TargetOnly'
-        }
-        finally
-        {
-            InModuleScope PolicyEngine { $script:PERenameMaxPairs = 20000 }
-        }
     }
 
     It 'Remove decision does not change the finding' {
@@ -642,26 +459,13 @@ Describe 'Compare-PEState' {
         $f | ForEach-Object { $_.Key | Should -BeNullOrEmpty }
     }
 
-    It 'Unkeyed records never become Missing, TargetOnly or renames' {
+    It 'Unkeyed records never become Missing or TargetOnly' {
         $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }
         $b = New-TestState -Records @(New-TestRecord -Key 'Old' -Properties $props)
         $t = New-TestState -Records @(New-TestRecord -Key $null -Properties $props)
         $f = @(Compare-PEState -Blueprint $b -Target $t)
         ($f | Where-Object Kind -eq 'Unkeyed').Count | Should -Be 1
         ($f | Where-Object Key -eq 'Old').Kind | Should -Be 'Missing'
-    }
-
-    It 'PossibleRename findings carry no Differences and keep their own record' {
-        $props = [ordered]@{ A = 1; B = 2; C = 3; D = 4; E = 5; F = 6; G = 7; H = 8; I = 9 }
-        $b = New-TestState -Records @(New-TestRecord -Key 'Old Name' -Properties $props)
-        $t = New-TestState -Records @(New-TestRecord -Key 'New Name' -Properties $props)
-        $f = @(Compare-PEState -Blueprint $b -Target $t)
-        foreach ($finding in $f)
-        {
-            @($finding.Differences).Count | Should -Be 0
-        }
-        ($f | Where-Object Key -eq 'Old Name').BlueprintRecord.Key | Should -Be 'Old Name'
-        ($f | Where-Object Key -eq 'New Name').TargetRecord.Key | Should -Be 'New Name'
     }
 
     It 'Ambiguous findings carry no records, so they cannot be rectified' {
@@ -748,7 +552,7 @@ Describe 'Compare-PEState' {
         Write-Host "    5,000 x 5,000 compare took $([math]::Round($sw.Elapsed.TotalSeconds, 2))s, $($f.Count) findings"
         $sw.Elapsed.TotalSeconds | Should -BeLessThan 60
         @($f | Where-Object Kind -eq 'Changed').Count | Should -Be 92
-        (@($f | Where-Object Kind -in 'Missing', 'TargetOnly', 'PossibleRename')).Count | Should -Be 800
+        (@($f | Where-Object Kind -in 'Missing', 'TargetOnly')).Count | Should -Be 800
     }
 }
 
@@ -908,7 +712,7 @@ Describe 'Record property differences' {
         $same = $f | Where-Object Key -eq 'Same'
         $same.Kind | Should -Be 'Changed'
         @($same.Differences).Property | Should -Be @('Count')
-        ($f | Where-Object Key -eq 'Old').Kind | Should -Be 'PossibleRename'
+        ($f | Where-Object Key -eq 'Old').Kind | Should -Be 'Missing'
         InModuleScope PolicyEngine {
             Test-PEValueEqual -A @{ Count = 1; Keys = 'x' } -B @{ Keys = 'x'; Count = 1 } | Should -BeTrue
             Test-PEValueEqual -A @{ Count = 1; Keys = 'x' } -B @{ Keys = 'y'; Count = 1 } | Should -BeFalse

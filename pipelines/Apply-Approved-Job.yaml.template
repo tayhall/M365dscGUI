@@ -19,6 +19,7 @@ parameters:
 jobs:
   # An approval and check on the target's environment is the gate before anything is written.
   - deployment: ApprovedApply
+    timeoutInMinutes: 720
     # The pool (needs pwsh 7.6+ and local admin) and the environment are the literals the calling file passed for this target.
     pool:
       name: ${{ parameters.pool }}

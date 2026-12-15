@@ -82,18 +82,17 @@ $($blocks -join "`n")
 }
 
 Describe 'Pinned versions' {
-    It 'Data\Versions.psd1 is the single source for the Microsoft365DSC and Graph pins' {
+    It 'Data\Versions.psd1 pins only Microsoft365DSC; the Graph version is the one DSC requires' {
         $pins = Import-PowerShellDataFile "$PSScriptRoot\..\src\PolicyEngine\Data\Versions.psd1"
         $pins.Microsoft365DSC | Should -Match '^\d+\.\d+\.\d+\.\d+$'
-        $pins.MicrosoftGraphAuthentication | Should -Match '^\d+\.\d+\.\d+$'
+        $pins.ContainsKey('MicrosoftGraphAuthentication') | Should -BeFalse
         InModuleScope PolicyEngine -Parameters @{ P = $pins } {
             Get-PEPinnedVersion -Name Microsoft365DSC | Should -Be $P.Microsoft365DSC
-            Get-PEPinnedVersion -Name MicrosoftGraphAuthentication | Should -Be $P.MicrosoftGraphAuthentication
         }
         foreach ($file in "$PSScriptRoot\..\src\PolicyEngine\Private\Delta.ps1", "$PSScriptRoot\..\src\PolicyEngine\Private\Graph.ps1", "$PSScriptRoot\..\tools\Export-M365DscTenant.ps1")
         {
             (Get-Content $file -Raw) | Should -Not -Match ([regex]::Escape($pins.Microsoft365DSC))
-            (Get-Content $file -Raw) | Should -Not -Match ("'" + [regex]::Escape($pins.MicrosoftGraphAuthentication) + "'")
+            (Get-Content $file -Raw) | Should -Not -Match "RequiredVersion '?\d"
         }
     }
 
@@ -249,5 +248,49 @@ Describe 'Export-PEDelta' {
 
     It 'has no Role parameter (deltas are exported with the Reader app)' {
         (Get-Command Export-PEDelta).Parameters.Keys | Should -Not -Contain 'Role'
+    }
+}
+
+Describe 'Versions DSC requires (Get-PEDscDependencyVersion)' {
+    BeforeAll {
+        $script:Manifest = Join-Path ([IO.Path]::GetTempPath()) ('pe-manifest-' + [guid]::NewGuid().ToString('N') + '.psd1')
+        Set-Content -LiteralPath $script:Manifest -Encoding utf8 -Value @"
+@{
+    Dependencies = @(
+        @{ ModuleName = 'Az.Resources'; RequiredVersion = '9.0.1' },
+        @{ ModuleName = 'Microsoft.Graph.Authentication'; RequiredVersion = '2.99.0' }
+    )
+}
+"@
+    }
+    AfterAll { Remove-Item -LiteralPath $script:Manifest -Force -ErrorAction SilentlyContinue }
+
+    It 'reads the required version of a module from the manifest' {
+        InModuleScope PolicyEngine -Parameters @{ M = $script:Manifest } {
+            Get-PEDscDependencyVersion -Name 'Microsoft.Graph.Authentication' -ManifestPath $M | Should -Be '2.99.0'
+            Get-PEDscDependencyVersion -Name 'Az.Resources' -ManifestPath $M | Should -Be '9.0.1'
+        }
+    }
+
+    It 'says so when the manifest does not name the module, or does not exist' {
+        InModuleScope PolicyEngine -Parameters @{ M = $script:Manifest } {
+            { Get-PEDscDependencyVersion -Name 'Az.Nothing' -ManifestPath $M } | Should -Throw '*does not name a required version of Az.Nothing*'
+            { Get-PEDscDependencyVersion -Name 'Az.Resources' -ManifestPath "$M.missing" } | Should -Throw "*manifest was not found*"
+        }
+    }
+
+    It 'asks the installed copy of the pinned DSC for MicrosoftGraphAuthentication, and says how to install it when absent' {
+        InModuleScope PolicyEngine {
+            Mock Get-Module { $null } -ParameterFilter { $ListAvailable }
+            { Get-PEPinnedVersion -Name MicrosoftGraphAuthentication } | Should -Throw '*is not installed*Install-PipelineDependencies*'
+        }
+    }
+
+    It 'with the pinned DSC installed, gives the version in its manifest' {
+        $pin = (Import-PowerShellDataFile "$PSScriptRoot\..\src\PolicyEngine\Data\Versions.psd1").Microsoft365DSC
+        $installed = Get-Module Microsoft365DSC -ListAvailable | Where-Object { [string]$_.Version -eq $pin } | Select-Object -First 1
+        if (-not $installed) { Set-ItResult -Skipped -Because "Microsoft365DSC $pin is not installed here"; return }
+        $expected = (Import-PowerShellDataFile (Join-Path $installed.ModuleBase 'Dependencies\Manifest.psd1')).Dependencies | Where-Object ModuleName -EQ 'Microsoft.Graph.Authentication'
+        InModuleScope PolicyEngine -Parameters @{ E = $expected.RequiredVersion } { Get-PEPinnedVersion -Name MicrosoftGraphAuthentication | Should -Be $E }
     }
 }

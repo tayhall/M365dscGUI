@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-    Changes the pinned Microsoft365DSC (and optionally Microsoft.Graph.Authentication) version in src\PolicyEngine\Data\Versions.psd1,
+    Changes the pinned Microsoft365DSC version in src\PolicyEngine\Data\Versions.psd1,
     and with -CreatePullRequest opens a pull request for it. The whole bump-pins pipeline step.
 .DESCRIPTION
-    Only the value on the pin line is replaced, so comments, the other pin and the line endings stay as they are. The versions are checked
-    for their shape first, then against the PowerShell Gallery (unless -SkipGalleryCheck), and nothing is changed if either check fails.
+    Only the value on the pin line is replaced, so comments and the line endings stay as they are. The version is checked for its shape
+    first, then against the PowerShell Gallery (unless -SkipGalleryCheck), and nothing is changed if either check fails. Nothing else is
+    pinned: Microsoft.Graph.Authentication and the Az modules are the versions the new DSC requires (its Dependencies\Manifest.psd1).
     A version that is already pinned is "nothing to do". A lower version is allowed but reported as a DOWNGRADE (console and pull request).
 
     The only writes are a branch dsc-pin/<version> and a pull request into the default branch; it never pushes to the default branch and
@@ -18,9 +19,6 @@ param
     # Four numbers, for example 2.26.1104.1. Checked in the script body (a clear message) before anything is touched.
     [Parameter(Mandatory)]
     [string]$Version,
-
-    # Three numbers, for example 2.41.1. Empty leaves the Graph pin alone.
-    [string]$GraphAuthenticationVersion = '',
 
     [string]$PinPath = (Join-Path $PSScriptRoot '..\..\src\PolicyEngine\Data\Versions.psd1'),
 
@@ -118,7 +116,6 @@ function Get-OpenPullRequestAddress
 
 # 1. Shape of the arguments, before anything is touched or any command is built.
 if ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\z') { throw "Version '$Version' must be four numbers separated by dots, for example 2.26.1104.1." }
-if ($GraphAuthenticationVersion -and $GraphAuthenticationVersion -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw "GraphAuthenticationVersion '$GraphAuthenticationVersion' must be three numbers separated by dots, for example 2.41.1 (or empty to keep it)." }
 if (-not (Test-Path -LiteralPath $PinPath -PathType Leaf)) { throw "No pin file at $PinPath." }
 $PinPath = (Resolve-Path -LiteralPath $PinPath).ProviderPath
 
@@ -127,30 +124,26 @@ $bytes = [IO.File]::ReadAllBytes($PinPath)
 $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
 $text = [IO.File]::ReadAllText($PinPath)
 $oldDsc = (Get-PinLine -Text $text -Key 'Microsoft365DSC').Groups[2].Value
-$oldGraph = (Get-PinLine -Text $text -Key 'MicrosoftGraphAuthentication').Groups[2].Value
 $dscChanges = $Version -ne $oldDsc
-$graphChanges = [bool]$GraphAuthenticationVersion -and $GraphAuthenticationVersion -ne $oldGraph
-if (-not $dscChanges -and -not $graphChanges)
+if (-not $dscChanges)
 {
-    Write-Host "Nothing to do: Microsoft365DSC $oldDsc is already pinned$(if ($GraphAuthenticationVersion) { " and Microsoft.Graph.Authentication $oldGraph" }). The file is unchanged."
+    Write-Host "Nothing to do: Microsoft365DSC $oldDsc is already pinned. The file is unchanged."
     return
 }
 
 # 3. The gallery must have what is asked for.
 if (-not $SkipGalleryCheck)
 {
-    if ($dscChanges -and -not (Test-GalleryHas -Name 'Microsoft365DSC' -Version $Version)) { throw "The PowerShell Gallery has no Microsoft365DSC $Version. Nothing was changed." }
-    if ($graphChanges -and -not (Test-GalleryHas -Name 'Microsoft.Graph.Authentication' -Version $GraphAuthenticationVersion)) { throw "The PowerShell Gallery has no Microsoft.Graph.Authentication $GraphAuthenticationVersion. Nothing was changed." }
+    if (-not (Test-GalleryHas -Name 'Microsoft365DSC' -Version $Version)) { throw "The PowerShell Gallery has no Microsoft365DSC $Version. Nothing was changed." }
 }
 
 $summary = @()
 $downgrade = $false
-if ($dscChanges) { $summary += "Microsoft365DSC $oldDsc -> $Version"; if ([version]$Version -lt [version]$oldDsc) { $downgrade = $true } }
-if ($graphChanges) { $summary += "Microsoft.Graph.Authentication $oldGraph -> $GraphAuthenticationVersion"; if ([version]$GraphAuthenticationVersion -lt [version]$oldGraph) { $downgrade = $true } }
+$summary += "Microsoft365DSC $oldDsc -> $Version"
+if ([version]$Version -lt [version]$oldDsc) { $downgrade = $true }
 
-# The branch for the same version is the one pull request for it (a Graph-only or combined bump gets its own name).
+# The branch for a version is the one pull request for it.
 $branch = "dsc-pin/$Version"
-if ($graphChanges) { $branch += "-graph-$GraphAuthenticationVersion" }
 
 # 4. Pull request path: check everything it needs, and whether the branch is already there, before editing.
 if ($CreatePullRequest)
@@ -176,8 +169,7 @@ if ($CreatePullRequest)
 
 # 5. The edit: only the value on the pin line.
 $newText = $text
-if ($dscChanges) { $newText = Set-PinValue -Text $newText -Key 'Microsoft365DSC' -Value $Version }
-if ($graphChanges) { $newText = Set-PinValue -Text $newText -Key 'MicrosoftGraphAuthentication' -Value $GraphAuthenticationVersion }
+$newText = Set-PinValue -Text $newText -Key 'Microsoft365DSC' -Value $Version
 [IO.File]::WriteAllText($PinPath, $newText, [Text.UTF8Encoding]::new($hasBom))
 foreach ($line in $summary) { Write-Host $line }
 if ($downgrade) { Write-Host 'DOWNGRADE: the new version is lower than the one pinned now. Check that this is intended.' }
@@ -193,7 +185,7 @@ Invoke-Git -RepoPath $repoPath -GitArguments @('push', 'origin', "refs/heads/${b
 
 $description = @("Moves the pinned versions: $($summary -join '; ').")
 if ($downgrade) { $description += 'DOWNGRADE: the new version is lower than the one pinned now.' }
-$description += 'Opened by the Bump DSC pins pipeline. After merging: take fresh exports (an export made with another pin is refused) and run the install step on the agents.'
+$description += 'Opened by the Bump DSC pins pipeline. The Graph and Az versions follow from the dependency manifest of the new DSC. After merging: take fresh exports (an export made with another pin is refused) and run the install step on the agents.'
 $body = @{
     sourceRefName = "refs/heads/$branch"
     targetRefName = "refs/heads/$target"

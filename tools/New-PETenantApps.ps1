@@ -59,7 +59,7 @@ $WriterRoles = @($WriterRoles | ForEach-Object { $_ -split ',' } | ForEach-Objec
 $pin = (Import-PowerShellDataFile (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\Versions.psd1')).Microsoft365DSC
 Import-Module Microsoft365DSC -RequiredVersion $pin -WarningAction SilentlyContinue
 Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
-Import-Module Microsoft.Graph.Authentication -WarningAction SilentlyContinue
+Import-PEGraphAuthentication
 
 # 1. Sign in as an administrator. The device code is printed by the Graph SDK (and picked up by the GUI worker).
 "Sign in as an administrator of $TenantId to continue."

@@ -5,8 +5,9 @@
 .DESCRIPTION
     Microsoft365DSC 2.x runs its exports from PowerShell 7.6+, but the Local Configuration Manager (which applies MOF files)
     runs as SYSTEM and only sees C:\Program Files\WindowsPowerShell\Modules. PowerShell 7 also reads that folder, so one copy
-    there serves both. Versions come from the repo's pin (src\PolicyEngine\Data\Versions.psd1) and from the module's own
-    dependency manifest (Dependencies\Manifest.psd1); nothing is listed twice here. Safe to re-run: an installed version is
+    there serves both. Only Microsoft365DSC is pinned by the repo (src\PolicyEngine\Data\Versions.psd1); every other module, the
+    Graph authentication module and the Az modules included, is the exact version that DSC's own dependency manifest
+    (Dependencies\Manifest.psd1) requires, so a bump of the DSC pin moves them all. Nothing is listed twice here. Safe to re-run: an installed version is
     skipped. Needs an elevated session (the agent's local admin) because the target is under Program Files.
 .EXAMPLE
     pwsh -NoProfile -File pipelines\scripts\Install-PipelineDependencies.ps1
@@ -113,17 +114,32 @@ if (-not (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue) -and -
 }
 
 Install-ToPath -Name 'Microsoft365DSC' -Version $pin.Microsoft365DSC
-Install-ToPath -Name 'Microsoft.Graph.Authentication' -Version $pin.MicrosoftGraphAuthentication
 
 $manifestPath = Join-Path $ModulePath "Microsoft365DSC\$($pin.Microsoft365DSC)\Dependencies\Manifest.psd1"
 if (-not (Test-Path -LiteralPath $manifestPath)) { throw "Dependency manifest not found at $manifestPath" }
-foreach ($dependency in (Import-PowerShellDataFile $manifestPath).Dependencies)
+$dependencies = @((Import-PowerShellDataFile $manifestPath).Dependencies)
+foreach ($dependency in $dependencies)
 {
     Install-ToPath -Name $dependency.ModuleName -Version $dependency.RequiredVersion
+}
+# The sign-in and the engine need the Graph authentication module: it must be one DSC requires, or this DSC version changed how it signs in.
+$graph = @($dependencies | Where-Object { $_.ModuleName -eq 'Microsoft.Graph.Authentication' }) | Select-Object -First 1
+if (-not $graph) { throw "The dependency manifest of Microsoft365DSC $($pin.Microsoft365DSC) does not list Microsoft.Graph.Authentication. Check what this version uses to sign in before going on." }
+
+# Other copies of a module DSC requires (an image with a newer Az or Graph, for example) are not an error: DSC and our code load the
+# version DSC requires, by explicit version. They are listed so the log shows which copy is used and which only sits on the path.
+foreach ($dependency in $dependencies)
+{
+    $others = @(Get-Module -ListAvailable -Name $dependency.ModuleName -ErrorAction SilentlyContinue | Where-Object { [string]$_.Version -ne $dependency.RequiredVersion })
+    if ($others) { "note      $($dependency.ModuleName): DSC requires $($dependency.RequiredVersion); also on the module path (not used): $((($others | Sort-Object Version -Unique | ForEach-Object { "$($_.Version) at $($_.ModuleBase)" })) -join '; ')" }
 }
 
 # Prove it: load the pinned module from the target path and let DSC check its own dependencies.
 Import-Module (Join-Path $ModulePath "Microsoft365DSC\$($pin.Microsoft365DSC)\Microsoft365DSC.psd1") -Force -WarningAction SilentlyContinue
 Confirm-M365DSCDependencies
+# The Graph module loads at the version DSC requires, even when a newer copy is on the path.
+Import-Module Microsoft.Graph.Authentication -RequiredVersion $graph.RequiredVersion -Force -WarningAction SilentlyContinue
+$loadedGraph = @(Get-Module -Name Microsoft.Graph.Authentication)
+if ($loadedGraph.Count -ne 1 -or [string]$loadedGraph[0].Version -ne $graph.RequiredVersion) { throw "Microsoft.Graph.Authentication $($graph.RequiredVersion) (required by DSC) did not load; loaded: $(($loadedGraph | ForEach-Object { [string]$_.Version }) -join ', ')." }
 "Dependency check passed. Modules are under $ModulePath."
 Write-AzDiagnostics -When "after the install: what the next step's Azure login will see"

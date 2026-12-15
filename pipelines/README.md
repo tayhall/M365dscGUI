@@ -64,8 +64,10 @@ branch and the folder, not who reviewed the change.
 
 
 **The YAML stays thin.** Each pipeline is: install modules, one script step, publish. The logic and the checks live in the scripts, not in the YAML:
-- `scripts\Install-PipelineDependencies.ps1`: pinned Microsoft365DSC, its dependency manifest and Microsoft.Graph.Authentication, saved to
-  `C:\Program Files\WindowsPowerShell\Modules` and added to the machine `PSModulePath`.
+- `scripts\Install-PipelineDependencies.ps1`: the pinned Microsoft365DSC and every module its own dependency manifest requires (Az.*, Microsoft.Graph.Authentication
+  and the rest, at the exact versions DSC names), saved to `C:\Program Files\WindowsPowerShell\Modules` and added to the machine `PSModulePath`. Only the DSC
+  version is pinned in this repo; the others follow from it. Copies of those modules that the agent image already has, at other versions, are listed in the log
+  (`note ...`) and not used.
 - `scripts\Invoke-PipelineExport.ps1`, `Invoke-PipelineCompare.ps1`, `Invoke-PipelineApprovedApply.ps1`: the pipeline steps. Only Export (the Reader certificate) and Apply-Approved (the Writer certificate) read a certificate; Compare and Tenant changes read two export artifacts and write files. They read the config file,
   call `Connect-PipelineTenant.ps1` (certificate from Key Vault; the thumbprint is taken from the certificate) and remove the certificate again in a
   `finally`; a last `condition: always()` step in each pipeline removes it again even if the agent process was killed (timeout, hard cancel).
@@ -122,15 +124,16 @@ compare pipeline, so the report shows only the tenant's own changes, not differe
 - **Prod** is not offered yet: it has no config file or export pipeline. Adding it is one more value of `tenant` and one more entry of the tenant map in `Tenant-Changes.yaml.template`.
 
 ## Bumping the DSC pins
-`Bump-Dsc-Pin.yaml` (`pipelines\scripts\Update-DscPin.ps1`) moves the versions pinned in `src\PolicyEngine\Data\Versions.psd1`, the one file every pipeline,
+`Bump-Dsc-Pin.yaml` (`pipelines\scripts\Update-DscPin.ps1`) moves the Microsoft365DSC version pinned in `src\PolicyEngine\Data\Versions.psd1`, the one file every pipeline,
 tool and the module install from. It checks the versions, edits only the value on the pin line (comments, the other pin and the line endings stay),
 creates the branch `dsc-pin/<version>`, commits, pushes, and opens a pull request into the default branch. It **never pushes to `main`** (or any
 default branch) and never overrides a pin at run time: the change takes effect when somebody merges the pull request.
 
 Parameters (queue it by hand, from the default branch):
 - `version` (required): the Microsoft365DSC version, four numbers such as `2.26.1104.1`.
-- `graphAuthenticationVersion` (optional): the Microsoft.Graph.Authentication version, three numbers such as `2.41.1`; empty keeps the current one
-  (when given, the branch is `dsc-pin/<version>-graph-<graph version>`).
+
+Nothing else is pinned: Microsoft.Graph.Authentication, the Az modules and the other dependencies are the versions the new DSC requires (its
+`Dependencies\Manifest.psd1`), installed by the install step and loaded by that version.
 
 What it refuses or does on its own: a version of the wrong shape or one the PowerShell Gallery does not have stops it before anything is changed; the
 version already pinned is "nothing to do" (no branch, no pull request); a branch for that version that already exists is not duplicated (it prints

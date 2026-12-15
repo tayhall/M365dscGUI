@@ -3,9 +3,9 @@ BeforeAll {
 
     function New-PinFile
     {
-        param ([string]$NewLine = "`n", [string]$Dsc = '2.26.1104.1', [string]$Graph = '2.41.1')
-        $lines = @('@{', '    # Single source for pinned dependency versions.', '    # Always import these modules by explicit version.',
-            "    Microsoft365DSC              = '$Dsc'", "    MicrosoftGraphAuthentication = '$Graph'", '}')
+        param ([string]$NewLine = "`n", [string]$Dsc = '2.26.1104.1', [string]$Unused = '')
+        $lines = @('@{', '    # Single source for the pinned Microsoft365DSC version.', '    # Always import it by explicit version.',
+            "    Microsoft365DSC = '$Dsc'", '}')
         $path = Join-Path ([IO.Path]::GetTempPath()) ('pe-pin-' + [guid]::NewGuid().ToString('N') + '.psd1')
         [IO.File]::WriteAllText($path, ($lines -join $NewLine), [Text.UTF8Encoding]::new($false))
         $path
@@ -31,13 +31,6 @@ Describe 'pipelines\scripts\Update-DscPin.ps1' {
         [IO.File]::ReadAllText($path) | Should -BeExactly $before
     }
 
-    It 'refuses a Graph version that is not three numbers, before touching anything' {
-        $path = New-PinFile
-        $before = [IO.File]::ReadAllText($path)
-        { Invoke-Pin @{ Version = '2.26.1105.1'; GraphAuthenticationVersion = '2.41'; PinPath = $path; SkipGalleryCheck = $true } } | Should -Throw '*three*'
-        [IO.File]::ReadAllText($path) | Should -BeExactly $before
-    }
-
     It 'leaves the file untouched and says so when the version is already pinned' {
         $path = New-PinFile
         $before = [IO.File]::ReadAllText($path)
@@ -46,34 +39,18 @@ Describe 'pipelines\scripts\Update-DscPin.ps1' {
         [IO.File]::ReadAllText($path) | Should -BeExactly $before
     }
 
-    It 'changes only the Microsoft365DSC value and keeps comments, the other pin and the line endings' -ForEach @(
+    It 'changes only the Microsoft365DSC value and keeps the comments and the line endings' -ForEach @(
         @{ NL = "`n" }, @{ NL = "`r`n" }) {
         $path = New-PinFile -NewLine $NL
         $text = Invoke-Pin @{ Version = '2.26.1105.1'; PinPath = $path }
         $text | Should -Match 'Microsoft365DSC 2\.26\.1104\.1 -> 2\.26\.1105\.1'
         $expected = [IO.File]::ReadAllText((New-PinFile -NewLine $NL)).Replace("'2.26.1104.1'", "'2.26.1105.1'")
         [IO.File]::ReadAllText($path) | Should -BeExactly $expected
-        [IO.File]::ReadAllText($path) | Should -Match "MicrosoftGraphAuthentication = '2\.41\.1'"
-        [IO.File]::ReadAllText($path).Contains('# Single source for pinned') | Should -BeTrue
+        [IO.File]::ReadAllText($path).Contains('# Single source for the pinned') | Should -BeTrue
     }
 
-    It 'changes the Graph pin only when asked' {
-        $path = New-PinFile
-        Invoke-Pin @{ Version = '2.26.1104.1'; PinPath = $path } | Out-Null
-        (Import-PowerShellDataFile $path).MicrosoftGraphAuthentication | Should -Be '2.41.1'
-        $text = Invoke-Pin @{ Version = '2.26.1104.1'; GraphAuthenticationVersion = '2.42.0'; PinPath = $path }
-        $text | Should -Match 'Microsoft.Graph.Authentication 2\.41\.1 -> 2\.42\.0'
-        $data = Import-PowerShellDataFile $path
-        $data.MicrosoftGraphAuthentication | Should -Be '2.42.0'
-        $data.Microsoft365DSC | Should -Be '2.26.1104.1'
-    }
-
-    It 'the result parses with Import-PowerShellDataFile and has both keys' {
-        $path = New-PinFile -NewLine "`r`n"
-        Invoke-Pin @{ Version = '2.26.1200.1'; GraphAuthenticationVersion = '2.50.0'; PinPath = $path } | Out-Null
-        $data = Import-PowerShellDataFile $path
-        $data.Microsoft365DSC | Should -Be '2.26.1200.1'
-        $data.MicrosoftGraphAuthentication | Should -Be '2.50.0'
+    It 'no longer takes a Graph version: it follows from the DSC pin (the manifest of the new DSC)' {
+        (Get-Command $script:Script).Parameters.ContainsKey('GraphAuthenticationVersion') | Should -BeFalse
     }
 
     It 'refuses a version the gallery does not have and changes nothing' {

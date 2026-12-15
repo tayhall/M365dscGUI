@@ -24,7 +24,8 @@ param
 
 $ErrorActionPreference = 'Stop'
 $app = Get-Content (Join-Path $HOME '.m365dsc-policy\M365DSC-Policy-Writer.json') -Raw | ConvertFrom-Json
-Import-Module Microsoft.Graph.Authentication -WarningAction SilentlyContinue
+Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
+Import-PEGraphAuthentication
 Connect-MgGraph -ClientId $app.ApplicationId -TenantId $app.TenantId -CertificateThumbprint $app.Thumbprint -NoWelcome -ErrorAction Stop
 
 $policyName = 'PE-DEMO-CA-ReportOnly'

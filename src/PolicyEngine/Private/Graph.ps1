@@ -41,7 +41,7 @@ function Connect-PEGraph
         $App
     )
 
-    Import-Module Microsoft.Graph.Authentication -RequiredVersion (Get-PEPinnedVersion -Name MicrosoftGraphAuthentication) -ErrorAction Stop
+    Import-PEGraphAuthentication
     Connect-MgGraph -ClientId $App.ApplicationId -TenantId $App.TenantId -CertificateThumbprint $App.Thumbprint -NoWelcome -ErrorAction Stop
 }
 

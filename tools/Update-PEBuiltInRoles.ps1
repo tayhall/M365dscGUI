@@ -18,7 +18,8 @@ $file = Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\BuiltInResources.psd1'
 $data = Import-PowerShellDataFile -Path $file
 
 $app = Get-Content (Join-Path $HOME '.m365dsc-policy\M365DSC-Policy-Reader.json') -Raw | ConvertFrom-Json
-Import-Module Microsoft.Graph.Authentication -WarningAction SilentlyContinue
+Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
+Import-PEGraphAuthentication
 Connect-MgGraph -ClientId $app.ApplicationId -TenantId $app.TenantId -CertificateThumbprint $app.Thumbprint -NoWelcome -ErrorAction Stop
 
 function Read-GraphPages

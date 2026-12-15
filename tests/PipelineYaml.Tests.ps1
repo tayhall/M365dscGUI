@@ -96,14 +96,14 @@ Describe 'pipelines\scripts\New-PipelineYaml.ps1 and the approved-apply pipeline
 }
 
 Describe 'the bump-pins pipeline' {
-    It 'fills with no token left and passes its two parameters as environment variables, not in the script text' {
+    It 'fills with no token left and passes its parameter as an environment variable, not in the script text' {
         $text = Get-Content (Join-Path (New-Yaml (New-Settings)) 'Bump-Dsc-Pin.yaml') -Raw
         $text | Should -Not -Match '__[A-Z][A-Z_]*__'
         $text | Should -Match "name: 'M365DSC - Bump DSC pins'"
         $text | Should -Match 'PE_PIN_VERSION: \$\{\{ parameters.version \}\}'
-        $text | Should -Match 'PE_PIN_GRAPH_VERSION: \$\{\{ parameters.graphAuthenticationVersion \}\}'
+        $text | Should -Not -Match 'graphAuthenticationVersion|PE_PIN_GRAPH_VERSION'
         # The only place the parameters appear is the env block.
-        ([regex]::Matches($text, '\$\{\{ parameters\.')).Count | Should -Be 2
+        ([regex]::Matches($text, '\$\{\{ parameters\.')).Count | Should -Be 1
         $text | Should -Match 'persistCredentials: true'
         $text | Should -Match 'fetchDepth: 0'
         $text | Should -Match 'Update-DscPin\.ps1.*-CreatePullRequest'

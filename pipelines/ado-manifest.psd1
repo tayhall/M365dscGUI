@@ -61,6 +61,7 @@
         'src\PolicyEngine\Public\ExportIntegrity.ps1'
         'src\PolicyEngine\Public\Get-PECheck.ps1'
         'src\PolicyEngine\Public\Get-PEDriftReportData.ps1'
+        'src\PolicyEngine\Public\Import-PEGraphAuthentication.ps1'
         'src\PolicyEngine\Public\Initialize-PETenantBlueprint.ps1'
         'src\PolicyEngine\Public\Invoke-PEExportComparison.ps1'
         'src\PolicyEngine\Public\Invoke-PELoggedCommand.ps1'

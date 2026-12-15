@@ -61,7 +61,7 @@ function Test-PETenantAppConnection
         [string]$Thumbprint
     )
 
-    Import-Module Microsoft.Graph.Authentication -WarningAction SilentlyContinue
+    Import-PEGraphAuthentication
     Connect-MgGraph -ClientId $ApplicationId -TenantId $TenantId -CertificateThumbprint $Thumbprint -NoWelcome -ErrorAction Stop
     $organization = Invoke-MgGraphRequest -Method GET -Uri 'https://graph.microsoft.com/v1.0/organization?$select=id,displayName'
     if (@($organization.value).Count -eq 0)

@@ -41,6 +41,8 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $lcm = Join-Path $repoRoot 'tools\Invoke-PELcm.ps1'
 $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+# Text from a tenant or from the LCM's output goes to the log only through this: a ##vso[ in it would be run as a logging command.
+$protect = Join-Path $PSScriptRoot 'Protect-LogText.ps1'
 
 # What is being applied.
 $summary = Get-Content -LiteralPath (Join-Path $ReportPath 'summary.json') -Raw | ConvertFrom-Json
@@ -119,11 +121,11 @@ try
                 $output = @(& $windowsPowerShell -NoProfile -File $lcm -MofPath $mof.FullName -Mode $Mode 2>&1)
                 $exit = $LASTEXITCODE
                 $json = $output | Where-Object { "$_" -match '^\s*\{' } | Select-Object -Last 1
-                if ($exit -ne 0 -or -not $json) { throw "The LCM step for $($folder.Label) ($root) did not return a result (exit code $exit). Output:`n$($output -join "`n")" }
+                if ($exit -ne 0 -or -not $json) { throw "The LCM step for $($folder.Label) ($root) did not return a result (exit code $exit). Output:`n$(& $protect -Text ($output -join "`n"))" }
                 $result = $json | ConvertFrom-Json
                 "In desired state: $(@($result.InDesiredState).Count); not in desired state: $(@($result.NotInDesiredState).Count)"
-                $result.NotInDesiredState | ForEach-Object { "  $($_.ResourceId) $($_.Error)" }
-                if ($result.Error) { throw "LCM error in $($folder.Label) ($root): $($result.Error)" }
+                $result.NotInDesiredState | ForEach-Object { "  $(& $protect -Text ([string]$_.ResourceId) -SingleLine) $(& $protect -Text ([string]$_.Error) -SingleLine)" }
+                if ($result.Error) { throw "LCM error in $($folder.Label) ($root): $(& $protect -Text ([string]$result.Error))" }
                 # A test is expected to find differences; an apply that leaves some has failed, and what follows must not run.
                 if ($Mode -eq 'Apply' -and @($result.NotInDesiredState).Count -gt 0) { throw "$($folder.Label) ($root): $(@($result.NotInDesiredState).Count) resource(s) are still not in the desired state after the apply." }
             }

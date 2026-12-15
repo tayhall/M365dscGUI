@@ -116,12 +116,14 @@ $outcomes = @(Get-Content -LiteralPath (Join-Path $buildPath 'outcomes.json') -R
 
 # The configurations to run, in order: all Changes, then Removals only when asked for (G6).
 $configs = @($summary.Configs | Where-Object { $_.Name -notlike '*-Removals' -or $withRemovals })
+# Text from a tenant or from the LCM's output goes to the log only through this: a ##vso[ in it would be run as a logging command.
+$protect = Join-Path $PSScriptRoot 'Protect-LogText.ps1'
 $runLcm = {
     param ([string]$mofPath, [string]$lcmMode)
     $output = @(& $LcmHost -NoProfile -File $LcmScript -MofPath $mofPath -Mode $lcmMode 2>&1)
     $exit = $LASTEXITCODE
     $json = $output | Where-Object { "$_" -match '^\s*\{' } | Select-Object -Last 1
-    if ($exit -ne 0 -or -not $json) { throw "The LCM step ($lcmMode) did not return a result (exit code $exit). Output:`n$($output -join "`n")" }
+    if ($exit -ne 0 -or -not $json) { throw "The LCM step ($lcmMode) did not return a result (exit code $exit). Output:`n$(& $protect -Text ($output -join "`n"))" }
     $json | ConvertFrom-Json
 }
 $configResults = [System.Collections.Generic.List[object]]::new()
@@ -173,12 +175,12 @@ try
                     $entry.NotInDesiredState = @($applied.NotInDesiredState)
                     if ($applied.Error) { $entry.Error = [string]$applied.Error }
                     "In desired state: $(@($applied.InDesiredState).Count); not in desired state: $(@($applied.NotInDesiredState).Count)"
-                    @($applied.NotInDesiredState) | ForEach-Object { "  $($_.ResourceId) $($_.Error)" }
+                    @($applied.NotInDesiredState) | ForEach-Object { "  $(& $protect -Text ([string]$_.ResourceId) -SingleLine) $(& $protect -Text ([string]$_.Error) -SingleLine)" }
                 }
                 catch
                 {
                     $entry.Error = $_.Exception.Message
-                    "  $($config.Name) failed: $($entry.Error)"
+                    "  $($config.Name) failed: $(& $protect -Text $entry.Error -SingleLine)"
                 }
                 # Carry on with the next configuration: apply what can be applied, then report what is left.
                 $configResults.Add($entry)
@@ -229,12 +231,12 @@ foreach ($row in @($result.Left)) { "  $($row.Outcome): $($row.Action) $($row.Re
 if ($aborted) { throw "The run stopped: $aborted. result.json lists what was done (items not reached are Failed)." }
 if ($testFailures.Count -gt 0)
 {
-    $testFailures | ForEach-Object { Write-Host "##vso[task.logissue type=warning]LCM test did not run cleanly: $_" }
+    $testFailures | ForEach-Object { Write-Host "##vso[task.logissue type=warning]LCM test did not run cleanly: $(& $protect -Text ([string]$_) -SingleLine)" }
 }
 if ($Mode -eq 'Test')
 {
     "Test only: nothing was written to $TargetTenant. Run again with mode Apply (behind the environment approval) to apply $($t.ToApply) item(s)."
-    if ($testFailures.Count -gt 0) { throw "The LCM test failed for: $($testFailures -join ' | ')" }
+    if ($testFailures.Count -gt 0) { throw "The LCM test failed for: $(& $protect -Text ($testFailures -join ' | ') -SingleLine)" }
 }
 elseif (-not $result.Complete)
 {

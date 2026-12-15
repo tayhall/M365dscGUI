@@ -27,6 +27,6 @@ if ([string]::IsNullOrEmpty($Text)) { return '' }
 # by one pass; its replacement puts a backslash inside it, so the result cannot contain a new marker.
 $safe = $Text -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', ''
 $safe = $safe -replace '(?i)##(vso)?\[', { '#\#' + $_.Groups[1].Value + '[' }
-if ($SingleLine) { $safe = ($safe -replace '\s*\r?\n\s*', ' | ').Trim() }
+if ($SingleLine) { $safe = ($safe -replace '\s*[\r\n]+\s*', ' | ').Trim() }
 if ($safe.Length -gt $MaxLength) { $safe = $safe.Substring(0, $MaxLength) + '... (cut)' }
 $safe

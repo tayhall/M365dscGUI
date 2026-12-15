@@ -15,6 +15,8 @@ Describe 'pipelines\scripts\Protect-LogText.ps1' {
     It 'cannot be given a marker by control characters that are removed (<Name>)' -ForEach @(
         @{ Name = 'bell between the hashes'; Text = "#$([char]7)#vso[task.setvariable variable=x]1" },
         @{ Name = 'nul inside vso'; Text = "##v$([char]0)so[task.complete result=Succeeded;]" },
+        @{ Name = 'control between the hashes and vso'; Text = "##$([char]1)vso[task.setvariable variable=x]1" },
+        @{ Name = 'lone carriage return before the marker'; Text = "x`r##vso[task.complete result=Failed;]" },
         @{ Name = 'control before the bracket'; Text = "##[$([char]1)error]x" }) {
         $out = & $script:Protect -Text $Text
         $out | Should -Not -Match '(?i)##(vso)?\['
@@ -27,6 +29,7 @@ Describe 'pipelines\scripts\Protect-LogText.ps1' {
     It 'keeps line breaks, or with -SingleLine turns them into one line' {
         (& $script:Protect -Text "a`nb") | Should -BeExactly "a`nb"
         (& $script:Protect -Text "a`r`n  b`nc" -SingleLine) | Should -BeExactly 'a | b | c'
+        (& $script:Protect -Text "a`rb" -SingleLine) | Should -BeExactly 'a | b'
     }
 
     It 'removes control characters and cuts long text' {

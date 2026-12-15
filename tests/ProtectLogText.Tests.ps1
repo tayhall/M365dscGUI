@@ -12,6 +12,14 @@ Describe 'pipelines\scripts\Protect-LogText.ps1' {
         $out | Should -Match '(?i)#\\#(vso)?\['
     }
 
+    It 'cannot be given a marker by control characters that are removed (<Name>)' -ForEach @(
+        @{ Name = 'bell between the hashes'; Text = "#$([char]7)#vso[task.setvariable variable=x]1" },
+        @{ Name = 'nul inside vso'; Text = "##v$([char]0)so[task.complete result=Succeeded;]" },
+        @{ Name = 'control before the bracket'; Text = "##[$([char]1)error]x" }) {
+        $out = & $script:Protect -Text $Text
+        $out | Should -Not -Match '(?i)##(vso)?\['
+    }
+
     It 'leaves ordinary text alone, including a single # and brackets' {
         & $script:Protect -Text "Resource [AADGroup]Sales #1 failed: 'x'" | Should -BeExactly "Resource [AADGroup]Sales #1 failed: 'x'"
     }

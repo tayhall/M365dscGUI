@@ -52,10 +52,17 @@ Describe 'tools\Invoke-PEApprovedBuild.ps1 run-level guards' {
         Assert-Stopped { Invoke-Build $w } 'fingerprint' $w
     }
 
-    It 'stops on an incomplete export and names the failed component' {
+    It 'stops on an incomplete export when the failed component is a type the list touches' {
+        $log = Get-Content (Join-Path $script:Fixtures 'export-log.txt') -Raw
+        $w = New-World -TargetLog $log -Item @(@{ Action = 'Create'; ResourceType = 'EXOFocusedInbox'; Key = 'user@contoso.example'; ExcludedProperties = @() })
+        Assert-Stopped { Invoke-Build $w } 'EXOFocusedInbox.*touches' $w
+    }
+
+    It 'does not stop on a failed component of a type the list does not touch, and says so' {
         $log = Get-Content (Join-Path $script:Fixtures 'export-log.txt') -Raw
         $w = New-World -TargetLog $log
-        Assert-Stopped { Invoke-Build $w } 'EXOFocusedInbox' $w
+        $out = Invoke-Build $w
+        ($out -join "`n") | Should -Match 'failed component.*does not touch.*EXOFocusedInbox'
     }
 
     It 'stops on a Graph shortfall line' {

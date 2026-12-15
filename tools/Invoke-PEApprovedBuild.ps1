@@ -8,7 +8,8 @@
 
     These checks are on the run as a whole and stop it BEFORE anything is written, with a message that names the cause:
       list's tenants  the list is for the tenant this run applies to (-ExpectedTenant) and, when given, its source export is of -ExpectedSourceTenant
-      G1 complete     neither export has a failed component, a Graph shortfall line ("Graph reported N items but only M were returned"),
+      G1 complete     neither export has a failed component OF A TYPE THE LIST TOUCHES (a failed component of another type, such as a feature the
+                      tenant is not licensed for, is named in the log and does not stop the run), a Graph shortfall line ("Graph reported N items but only M were returned"),
                       or a missing export.log: re-export instead
       G7 pinned       each export's SHA-256 is the one the list names, so the list is applied to what was reviewed
       G8 not too old  the target's export in the list is not older than -MaxAgeDays (and not dated in the future)
@@ -74,12 +75,16 @@ if ($ExpectedSourceTenant -and $listSource -cne $ExpectedSourceTenant)
 }
 
 # G1, G7: both exports, before anything else is read or written.
+$touchedTypes = @($list.Items | ForEach-Object { [string]$_.ResourceType } | Sort-Object -Unique)
 foreach ($side in @(@{ Name = "source ($listSource)"; Path = $SourceExportPath; Pinned = $list.Source }, @{ Name = "target ($($list.Tenant))"; Path = $TargetExportPath; Pinned = $list.Target }))
 {
     if (-not (Test-Path -LiteralPath (Join-Path $side.Path 'export.ps1'))) { throw "No export.ps1 in the $($side.Name) export folder $($side.Path)." }
     $check = Test-PEExportComplete -Path $side.Path
     if (-not $check.LogPresent) { throw "The $($side.Name) export has no export.log, so failed components cannot be told from empty ones. Re-export it. Nothing was built." }
-    if (@($check.FailedComponents).Count -gt 0) { throw "The $($side.Name) export is not complete: failed components $(@($check.FailedComponents) -join ', '). Re-export it. Nothing was built." }
+    $failedTouched = @($check.FailedComponents | Where-Object { $_ -in $touchedTypes })
+    if ($failedTouched.Count -gt 0) { throw "The $($side.Name) export is not complete: failed components $($failedTouched -join ', ') (types the approved list touches). Re-export it. Nothing was built." }
+    $failedOther = @($check.FailedComponents | Where-Object { $_ -notin $touchedTypes })
+    if ($failedOther.Count -gt 0) { Write-Host "note: the $($side.Name) export has $($failedOther.Count) failed component(s) the approved list does not touch, so they do not stop the run: $(& (Join-Path $PSScriptRoot '..\pipelines\scripts\Protect-LogText.ps1') -Text ($failedOther -join ', ') -SingleLine)" }
     if (@($check.Shortfalls).Count -gt 0) { throw "The $($side.Name) export is not complete: $(@($check.Shortfalls) -join ' | '). Re-export it. Nothing was built." }
     $fingerprint = Get-PEExportFingerprint -Path $side.Path
     if ($fingerprint -cne $side.Pinned.Fingerprint)

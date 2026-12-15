@@ -307,6 +307,34 @@ Describe 'New-PEOfflineConfig when the engine refuses one finding of a group' {
     }
 }
 
+Describe 'New-PEOfflineConfig -SplitByType and instances DSC cannot tell apart' {
+    BeforeAll {
+        $script:Temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-offcfg-' + [guid]::NewGuid())
+        $own = @((New-TestGroup 'Dup1'), (New-TestGroup 'Dup2'), (New-TestGroup 'Other'))
+        Add-TestTenant -Root $script:Temp -Slug 'acme' -Offline -Own $own -Target (New-TestState -Records @((New-TestGroup 'Zed')))
+        # Dup1 and Dup2 have one DSC identity (as two access package policies do: DSC keys them by DisplayName alone).
+        Mock -ModuleName PolicyEngine Get-PEDscInstanceIdentity { [pscustomobject]@{ Text = 'AADGroup|DisplayName = ''Dup'''; Description = 'DisplayName = ''Dup''' } } -ParameterFilter { $Key -like 'Dup*' }
+        # One item per file, so the two duplicates fall into different files, each of which passes on its own.
+        $script:Split = New-PEOfflineConfig -Tenant 'acme' -DataRoot $script:Temp -SplitByType -MaxPartItems 1
+    }
+
+    AfterAll {
+        Remove-Item -LiteralPath $script:Temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'keeps the first of them in a file and sends the other to Manual, whichever file it would fall into' {
+        $text = ($script:Split.Parts | Where-Object Phase -EQ 'Changes' | ForEach-Object Text) -join "`n"
+        $text | Should -Match "DisplayName\s+= 'Dup1';"
+        $text | Should -Not -Match "DisplayName\s+= 'Dup2';"
+        $text | Should -Match "DisplayName\s+= 'Other';"
+        $manual = @($script:Split.Manual | Where-Object Key -EQ 'Dup2')
+        $manual.Count | Should -Be 1
+        $manual[0].Action | Should -Be 'Create'
+        $manual[0].Reason | Should -BeLike "*DisplayName = 'Dup'*same as 'Dup1'*another file of this type and phase*"
+        @($script:Split.Parts | Where-Object Phase -EQ 'Changes').Count | Should -Be 2
+    }
+}
+
 Describe 'New-PEOfflineConfig when the blueprint gained types after the check' -Tag 'Slow' {
     It 'plans nothing of a type the check never read, and still creates a missing item of a type it did read' {
         $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-offcfg-' + [guid]::NewGuid())

@@ -28,32 +28,10 @@ function ConvertTo-PEDscConfigSafe
         return [pscustomobject]@{ Text = $null; Refused = @() }
     }
 
-    # DSC allows one resource instance per [Key] value set in a configuration, and its key can be narrower than the engine's (an
-    # access package policy is keyed '<package> | <name>' here, by DisplayName alone in DSC, and every package has an 'Initial Policy').
-    # Two such entries pass on their own but not together, which halving cannot single out: the first is kept, the others are refused.
-    $seen = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $distinct = [System.Collections.Generic.List[object]]::new()
-    foreach ($candidate in $entries)
-    {
-        $plan = $candidate.Plan
-        $identity = $null
-        if ($null -ne $plan)
-        {
-            # Without the schema nothing is filtered here; ConvertTo-PEDscConfig refuses what it cannot check.
-            try { $identity = Get-PEDscInstanceIdentity -ResourceType ([string]$plan.ResourceType) -Key ([string]$plan.Key) -Record $plan.Record } catch { $identity = $null }
-        }
-        if ($identity -and $seen.ContainsKey($identity.Text))
-        {
-            $refused.Add([pscustomobject]@{
-                    Entry  = $candidate
-                    Reason = "DSC knows $($plan.ResourceType) only by $($identity.Description), the same as '$($seen[$identity.Text])' in this configuration, and one configuration cannot hold both (it would not compile). Apply this configuration, then compare again to generate it, or do it by hand."
-                })
-            continue
-        }
-        if ($identity) { $seen[$identity.Text] = [string]$plan.Key }
-        $distinct.Add($candidate)
-    }
-    $entries = @($distinct)
+    # Entries DSC cannot tell apart pass on their own but not together, which halving cannot single out: the first is kept, the others refused.
+    $unique = Select-PEDistinctDscEntry -Entry $entries
+    foreach ($duplicate in $unique.Refused) { $refused.Add($duplicate) }
+    $entries = @($unique.Distinct)
     if ($entries.Count -eq 0)
     {
         return [pscustomobject]@{ Text = $null; Refused = @($refused) }
@@ -146,4 +124,51 @@ function Get-PEDscInstanceIdentity
         "$name = '$value'"
     }
     [pscustomobject]@{ Text = $ResourceType + '|' + ($parts -join '|'); Description = $parts -join ', ' }
+}
+
+function Select-PEDistinctDscEntry
+{
+    # DSC allows one resource instance per [Key] value set in a configuration, and its key can be narrower than the engine's (an
+    # access package policy is keyed '<package> | <name>' here, by DisplayName alone in DSC, and every package has an 'Initial Policy').
+    # Of entries DSC cannot tell apart the first is kept and the others are refused. -Seen is the set of identities already taken: a caller
+    # that cuts one configuration into several files passes the same set for all of them, so a duplicate is found even when it falls into
+    # another file (each file passes on its own, but the instances clash when both are applied). Returns
+    # [pscustomobject]@{ Distinct = @(entries kept, in order); Refused = @([pscustomobject]@{ Entry; Reason }) }.
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param
+    (
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [object[]]$Entry = @(),
+
+        [System.Collections.Generic.Dictionary[string, string]]$Seen = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase),
+
+        # Where the clash is, as the reason words it.
+        [string]$Where = 'this configuration'
+    )
+
+    $distinct = [System.Collections.Generic.List[object]]::new()
+    $refused = [System.Collections.Generic.List[object]]::new()
+    foreach ($candidate in @($Entry | Where-Object { $null -ne $_ }))
+    {
+        $plan = $candidate.Plan
+        $identity = $null
+        if ($null -ne $plan)
+        {
+            # Without the schema nothing is filtered here; ConvertTo-PEDscConfig refuses what it cannot check.
+            try { $identity = Get-PEDscInstanceIdentity -ResourceType ([string]$plan.ResourceType) -Key ([string]$plan.Key) -Record $plan.Record } catch { $identity = $null }
+        }
+        if ($identity -and $Seen.ContainsKey($identity.Text))
+        {
+            $refused.Add([pscustomobject]@{
+                    Entry  = $candidate
+                    Reason = "DSC knows $($plan.ResourceType) only by $($identity.Description), the same as '$($Seen[$identity.Text])' in $Where, and one configuration cannot hold both (it would not compile). Apply the first, then compare again to generate this one, or do it by hand."
+                })
+            continue
+        }
+        if ($identity) { $Seen[$identity.Text] = [string]$plan.Key }
+        $distinct.Add($candidate)
+    }
+    [pscustomobject]@{ Distinct = @($distinct); Refused = @($refused) }
 }

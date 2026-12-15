@@ -131,3 +131,36 @@ Describe 'New-PERectifyPlanSafe' {
         }
     }
 }
+
+Describe 'Select-PEDistinctDscEntry' {
+    It 'finds a duplicate in a later call when the same -Seen set is passed (the other file of a split configuration)' {
+        InModuleScope PolicyEngine {
+            Mock Get-PEDscResourceSchema { @{ DisplayName = 'Key'; AccessPackageId = 'Write' } }
+            $type = 'AADEntitlementManagementAccessPackageAssignmentPolicy'
+            $entry = {
+                param ([string]$Package)
+                $key = "$Package | Initial Policy"
+                $record = [pscustomobject]@{ ResourceType = $type; Key = $key; Properties = [ordered]@{ AccessPackageId = $Package; DisplayName = 'Initial Policy' } }
+                [pscustomobject]@{ Plan = [pscustomobject]@{ ResourceType = $type; Key = $key; Record = $record }; Finding = [pscustomobject]@{ Key = $key }; Action = 'Create' }
+            }
+            $seen = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $first = Select-PEDistinctDscEntry -Entry @((& $entry 'Pack A')) -Seen $seen
+            $second = Select-PEDistinctDscEntry -Entry @((& $entry 'Pack B')) -Seen $seen -Where 'file 1'
+            @($first.Distinct).Count | Should -Be 1
+            @($second.Distinct).Count | Should -Be 0
+            @($second.Refused).Count | Should -Be 1
+            $second.Refused[0].Reason | Should -BeLike "*DisplayName = 'Initial Policy'*Pack A | Initial Policy' in file 1*"
+        }
+    }
+
+    It 'keeps entries whose identity is unknown or different, in order' {
+        InModuleScope PolicyEngine {
+            Mock Get-PEDscResourceSchema { $null }
+            $a = [pscustomobject]@{ Plan = [pscustomobject]@{ ResourceType = 'X'; Key = 'a'; Record = [pscustomobject]@{} }; Action = 'Create' }
+            $b = [pscustomobject]@{ Plan = [pscustomobject]@{ ResourceType = 'X'; Key = 'b'; Record = [pscustomobject]@{} }; Action = 'Create' }
+            $r = Select-PEDistinctDscEntry -Entry @($a, $b)
+            @($r.Distinct).Count | Should -Be 2
+            @($r.Refused).Count | Should -Be 0
+        }
+    }
+}

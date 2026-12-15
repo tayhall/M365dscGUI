@@ -217,6 +217,9 @@ function New-PEOfflineConfig
         foreach ($phase in 'Changes', 'Removals')
         {
             $byType = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::OrdinalIgnoreCase)
+            # DSC identities taken in this phase, across every file of a type: ConvertTo-PEDscConfigSafe only sees one file, and two
+            # instances DSC cannot tell apart in two files would each pass but clash when applied.
+            $identities = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($entry in @($entries | Where-Object { ($_.Action -eq 'Remove') -eq ($phase -eq 'Removals') }))
             {
                 $type = [string]$entry.Plan.ResourceType
@@ -225,7 +228,9 @@ function New-PEOfflineConfig
             }
             foreach ($type in @($byType.Keys))
             {
-                $all = @($byType[$type])
+                $unique = Select-PEDistinctDscEntry -Entry @($byType[$type]) -Seen $identities -Where 'another file of this type and phase'
+                foreach ($duplicate in $unique.Refused) { & $addManual $duplicate.Entry.Finding $duplicate.Entry.Action $duplicate.Reason }
+                $all = @($unique.Distinct)
                 for ($start = 0; $start -lt $all.Count; $start += $MaxPartItems)
                 {
                     & $addPart @($all[$start..([Math]::Min($start + $MaxPartItems, $all.Count) - 1)]) $type $phase

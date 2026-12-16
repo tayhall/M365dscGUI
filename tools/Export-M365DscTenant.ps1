@@ -131,4 +131,21 @@ if ($partComponents.Count -gt 0)
     $null = & (Get-Module PolicyEngine) { param ($path) Remove-PEExportPart -PartPath $path } $partPath
 }
 
+# export.json: the same export as a State (records, NotChecked, Meta) for other tools, so they need not parse export.ps1.
+# Built by the same code a check uses, so ignored properties (ids, credentials) are already removed. A failure here must
+# not fail the export itself.
+try
+{
+    & (Get-Module PolicyEngine) {
+        param ($path, $tenantId)
+        $state = New-PEStateFromExport -Path $path -TenantId $tenantId
+        Write-PEJson -Path (Join-Path $path 'export.json') -InputObject $state
+    } $OutputPath $app.TenantId
+    "Wrote export.json"
+}
+catch
+{
+    Write-Warning "export.json was not written: $($_.Exception.Message)"
+}
+
 "Output: $OutputPath"

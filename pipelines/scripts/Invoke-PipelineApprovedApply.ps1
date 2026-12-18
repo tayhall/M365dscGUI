@@ -290,7 +290,7 @@ if ($testFailures.Count -gt 0)
 }
 if ($Mode -eq 'Test')
 {
-    "Test only: nothing was written to $TargetTenant. Run again with mode Apply (behind the environment approval) to apply $($t.ToApply) item(s)."
+    "Test only: nothing was written to $TargetTenant. The Apply stage (behind the environment approval) would apply $($t.ToApply) item(s)."
     if ($testFailures.Count -gt 0) { throw "The LCM test failed for: $(& $protect -Text ($testFailures -join ' | ') -SingleLine)" }
 }
 elseif (-not $result.Complete)

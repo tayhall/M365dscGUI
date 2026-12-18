@@ -12,6 +12,7 @@ a script; `Invoke-PERectify` wraps or replaces it.
   `Test-DscConfiguration -ReferenceConfiguration`) through the Local Configuration Manager, run from Windows PowerShell 5.1
   (`tools\Invoke-PELcm.ps1`). The LCM relays each resource call into a PowerShell 7 session. This is what the module documents
   (`deploying-configurations.md`, `powershell7-support.md`) and what an Azure DevOps pipeline would run.
+- **The ADO pipelines do not use the LCM (since 2026-12-18).** `pipelines\scripts\Invoke-PipelineApprovedApply.ps1` runs `tools\Invoke-PEDscResource.ps1` in PowerShell 7: the MOF's instances in order, `Invoke-DscResource` Test (and, in Apply, Set then Test again) per resource, the same JSON result as `Invoke-PELcm.ps1` (but a Test always lists each resource). No WinRM endpoint, no 5.1, no elevation for the LCM. The route below is still what the engine and GUI use.
 - **Prerequisites (one time per machine).** An elevated session (and an elevated GUI worker); the `PowerShell.7` WinRM endpoint
   (`Enable-PSRemoting -Force -SkipNetworkProfileCheck` from an elevated PowerShell 7); the pinned Microsoft365DSC (and its
   dependencies) also under `C:\Program Files\WindowsPowerShell\Modules`; the app certificate in `Cert:\LocalMachine\My`

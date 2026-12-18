@@ -16,7 +16,8 @@
       6    result.json gives every approved item exactly one outcome: Applied, NoActionRequired, NotGenerated, Failed or Skipped. Apply mode ends
            with issues (never green) while any item is not Applied or NoActionRequired; running the same list again finishes the job, because
            what is already in the desired state when the LCM tests it is NoActionRequired. There is no rollback (DSC has none).
-    The LCM only runs from Windows PowerShell 5.1, so tools\Invoke-PELcm.ps1 is run with powershell.exe.
+    The test and the apply run in PowerShell 7 with Invoke-DscResource (tools\Invoke-PEDscResource.ps1): no Local Configuration Manager, no Windows
+    PowerShell 5.1 and no WinRM endpoint. The parameters and variables still called Lcm* are the executor (the same JSON result either way).
 #>
 param
 (
@@ -67,8 +68,8 @@ param
     [string]$ApprovalsRoot = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'approvals'),
     [string]$ConfigPath = (Join-Path $PSScriptRoot '..\config'),
     [string]$BuildScript = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\Invoke-PEApprovedBuild.ps1'),
-    [string]$LcmScript = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\Invoke-PELcm.ps1'),
-    [string]$LcmHost = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'),
+    [string]$LcmScript = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\Invoke-PEDscResource.ps1'),
+    [string]$LcmHost = (Get-Process -Id $PID).Path,
     [string]$ConnectScript = (Join-Path $PSScriptRoot 'Connect-PipelineTenant.ps1'),
     [string]$DisconnectScript = (Join-Path $PSScriptRoot 'Disconnect-PipelineTenant.ps1')
 )

@@ -49,7 +49,7 @@ A manual run of `Invoke-PipelineCompare.ps1` without numeric `-PreProdRun` / `-D
    "reported N items but only M were returned" line, or no `export.log`), if an export is not the one the list names (SHA-256), if the Dev export is
    older than `maxAgeDays`, or if the list is for another tenant than `dev`. Then it compiles one MOF per resource type and phase for the approved
    items only, and prints the counts per type and action ("Create 10 AADGroup") before the approval and again at the end.
-3. **The Test stage** runs the LCM test of every configuration (the preview of what would change) and writes nothing to Dev. **The Apply stage** runs every
+3. **The Test stage** tests every resource (the preview of what would change; the pipeline runs `tools\Invoke-PEDscResource.ps1` in PowerShell 7 with `Invoke-DscResource`: no LCM, no Windows PowerShell 5.1, no WinRM endpoint) and writes nothing to Dev. **The Apply stage** runs every
    test first, then applies the configurations in order (all Changes, then Removals only with `includeRemovals`), and carries on after a failed
    resource: it applies what it can and reports what is left. There is no rollback (DSC has none).
 4. **Every approved item ends in exactly one outcome**, listed in `result.json` (artifact `ApprovedApplyReport`): `Applied`, `NoActionRequired`

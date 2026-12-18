@@ -3,9 +3,9 @@
     Checks and installs Microsoft365DSC, its dependencies and the Graph authentication module into the Windows PowerShell 5.1
     all-users module path, for a pipeline agent.
 .DESCRIPTION
-    Microsoft365DSC 2.x runs its exports from PowerShell 7.6+, but the Local Configuration Manager (which applies MOF files)
-    runs as SYSTEM and only sees C:\Program Files\WindowsPowerShell\Modules. PowerShell 7 also reads that folder, so one copy
-    there serves both. Only Microsoft365DSC is pinned by the repo (src\PolicyEngine\Data\Versions.psd1); every other module, the
+    Microsoft365DSC 2.x runs from PowerShell 7.6+ (exports, compile, and the Test and Apply through Invoke-DscResource). The all-users
+    Windows PowerShell module folder, C:\Program Files\WindowsPowerShell\Modules, is read by PowerShell 7 too and is where the Local
+    Configuration Manager (if one is ever used) looks, so one copy there serves both. Only Microsoft365DSC is pinned by the repo (src\PolicyEngine\Data\Versions.psd1); every other module, the
     Graph authentication module and the Az modules included, is the exact version that DSC's own dependency manifest
     (Dependencies\Manifest.psd1) requires, so a bump of the DSC pin moves them all. Nothing is listed twice here. Safe to re-run: an installed version is
     skipped. Needs an elevated session (the agent's local admin) because the target is under Program Files.
@@ -33,27 +33,6 @@ if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Adm
     throw "Installing into $ModulePath needs an elevated session. Run the agent as an administrator."
 }
 New-Item -ItemType Directory -Force -Path $ModulePath | Out-Null
-
-# The LCM runs in Windows PowerShell 5.1 and relays each Microsoft365DSC call into PowerShell 7 over the PowerShell.7 WinRM endpoint. A fresh
-# agent (a Microsoft-hosted image, for example) does not have it, and the LCM test then fails with "requires PowerShell Core ... WinRM".
-# This is the command DSC's own error message asks for; it is skipped when the endpoint exists, and only run on a Microsoft-hosted agent or one that sets PE_ENABLE_WINRM=1 (a throwaway container). Not run for a test with a different module path.
-if (-not $PSBoundParameters.ContainsKey('ModulePath'))
-{
-    $endpoint = try { Get-PSSessionConfiguration -Name 'PowerShell.7' -ErrorAction Stop } catch { $null }
-    if ($endpoint) { 'ok        WinRM endpoint PowerShell.7' }
-    elseif ($env:AGENT_ISSELFHOSTED -ne '0' -and $env:PE_ENABLE_WINRM -ne '1')
-    {
-        # Turning remoting on opens a WinRM listener and a firewall rule: not something a pipeline run does to a machine that outlives it.
-        throw "The PowerShell.7 WinRM endpoint is missing on this self-hosted agent and the LCM needs it. Set it up once, from an elevated PowerShell 7 on the agent (or in its image): Enable-PSRemoting -Force -SkipNetworkProfileCheck. For a throwaway agent (a container that is discarded after the run), set the environment variable PE_ENABLE_WINRM=1 in its image and this step turns it on for you. See docs\apply-mechanics.md."
-    }
-    else
-    {
-        'WinRM endpoint PowerShell.7 is missing on a throwaway agent (Microsoft-hosted or PE_ENABLE_WINRM=1): running Enable-PSRemoting -Force -SkipNetworkProfileCheck'
-        Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
-        if (-not $(try { Get-PSSessionConfiguration -Name 'PowerShell.7' -ErrorAction Stop } catch { $null })) { throw 'Enable-PSRemoting ran but the PowerShell.7 endpoint is still missing. Run it from an elevated PowerShell 7 on the agent.' }
-        'enabled   WinRM endpoint PowerShell.7'
-    }
-}
 
 # Both PowerShell 5.1 and 7 must find the folder; the LCM needs it in the machine PSModulePath.
 $machinePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')

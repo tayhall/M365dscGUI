@@ -78,7 +78,7 @@ try
 {
     & $CompareTool `
         -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-        -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -SplitByType
+        -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -SplitByType -ConfigurationFolder Configurations
 }
         catch
 {

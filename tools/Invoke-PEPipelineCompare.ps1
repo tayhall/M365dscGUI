@@ -47,6 +47,10 @@ param
     # One configuration per resource type and phase (and per size-limited part) instead of one Changes and one Removals file.
     [switch]$SplitByType,
 
+    # A subfolder of -OutputPath for the generated configuration files (Changes.ps1, Removals.ps1 or the NN-<Type>-<Phase>.ps1 files, and
+    # with -Compile their MOF folders), so the drift report, summary and lists stay easy to find. Empty (the default): in -OutputPath itself.
+    [ValidatePattern('\A[A-Za-z0-9_-]*\z')]
+    [string]$ConfigurationFolder = '',
     # Workloads (DSC name prefix, as in Data\Workloads.psd1) whose export in the TARGET is complete: an object type with no records
     # there is then really empty, so what the source has of it is Missing. Without it such a type is NotChecked and nothing is created.
     [string[]]$CompleteWorkload = @('AAD', 'Intune', 'EXO', 'Teams'),
@@ -184,8 +188,9 @@ Write-Step 'Wrote drift.json, drift.csv and Manual.json.'
 $sets = [System.Collections.Generic.List[object]]::new()
 if ($MofLayout -eq 'Combined')
 {
-    Write-Configuration -Config $full.Config -Directory $OutputPath
-    $sets.Add([pscustomobject]@{ Name = 'Combined'; Directory = $OutputPath; Config = $full.Config })
+    $combinedDirectory = if ($ConfigurationFolder) { Join-Path $OutputPath $ConfigurationFolder } else { $OutputPath }
+    Write-Configuration -Config $full.Config -Directory $combinedDirectory
+    $sets.Add([pscustomobject]@{ Name = 'Combined'; Directory = $combinedDirectory; Config = $full.Config })
 }
 else
 {
@@ -194,7 +199,7 @@ else
     {
         "Comparing workload $($workload.Prefix) ($($workload.Name))"
         $run = Invoke-ComparisonRun -Name $workload.Prefix -WorkloadPrefix $workload.Prefix
-        $directory = Join-Path $OutputPath $workload.Prefix
+        $directory = Join-Path $(if ($ConfigurationFolder) { Join-Path $OutputPath $ConfigurationFolder } else { $OutputPath }) $workload.Prefix
         Write-Configuration -Config $run.Config -Directory $directory
         $sets.Add([pscustomobject]@{ Name = $workload.Prefix; Directory = $directory; Config = $run.Config })
     }

@@ -56,3 +56,31 @@ Describe 'same-tenant compare of two exports' {
         Test-Path (Join-Path $r.Out 'Removals.ps1') | Should -BeFalse
     }
 }
+
+Describe 'compare -ConfigurationFolder' {
+    BeforeAll {
+        function Invoke-FolderCompare
+        {
+            param ([string]$Folder)
+            $out = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-folder-out-' + [guid]::NewGuid().ToString('N'))
+            $arguments = @{ SourceExportPath = (New-ExportCopy 'entra-plus-group.ps1'); TargetExportPath = (New-ExportCopy 'entra.ps1'); TargetTenantDomain = 'contoso-dev.onmicrosoft.com'; OutputPath = $out; CompleteWorkload = 'AAD' }
+            if ($Folder) { $arguments.ConfigurationFolder = $Folder }
+            & $script:Tool @arguments -SplitByType 6>$null 3>$null | Out-Null
+            $out
+        }
+    }
+
+    It 'writes the configuration files into the subfolder and keeps summary.json and the lists in the output folder' {
+        $out = Invoke-FolderCompare 'Configurations'
+        @(Get-ChildItem (Join-Path $out 'Configurations') -Filter '*.ps1').Count | Should -BeGreaterThan 0
+        @(Get-ChildItem $out -Filter '*.ps1').Count | Should -Be 0
+        Test-Path (Join-Path $out 'summary.json') | Should -BeTrue
+        Test-Path (Join-Path $out 'drift.json') | Should -BeTrue
+    }
+
+    It 'leaves the files in the output folder when no folder is given (what Tenant changes relies on)' {
+        $out = Invoke-FolderCompare ''
+        @(Get-ChildItem $out -Filter '*.ps1').Count | Should -BeGreaterThan 0
+        Test-Path (Join-Path $out 'Configurations') | Should -BeFalse
+    }
+}

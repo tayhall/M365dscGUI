@@ -73,7 +73,7 @@ Describe 'Invoke-PipelineCompare.ps1 workload selection' {
         Set-Content (Join-Path $scripts 'Get-PipelineConfig.ps1') '[pscustomobject]@{ TenantDomain = ''d.example''; OrganizationName = ''d.example''; WriterAppId = ''x'' }'
         Set-Content (Join-Path $scripts 'Connect-PipelineTenant.ps1') 'param($Environment, $Role, [switch]$ThumbprintOnly) ''THUMB'''
         Set-Content (Join-Path $tree 'tools\Invoke-PEPipelineCompare.ps1') @'
-param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, $MofLayout, [switch]$SplitByType, [switch]$Compile, $ApplicationId, $CertificateThumbprint, $OrganizationName)
+param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, $MofLayout, [switch]$SplitByType, $ConfigurationFolder, [switch]$Compile, $ApplicationId, $CertificateThumbprint, $OrganizationName)
 New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
 Set-Content (Join-Path $OutputPath 'complete.txt') ('[' + $CompleteWorkload + ']')
 '{"OpenFindings":0,"ByKind":"","Manual":0}' | Set-Content (Join-Path $OutputPath 'summary.json')
@@ -113,7 +113,7 @@ Set-Content (Join-Path $OutputPath 'complete.txt') ('[' + $CompleteWorkload + ']
 
     It 'marks the run SucceededWithIssues when the compare recorded problems' {
         Set-Content (Join-Path $tree 'tools\Invoke-PEPipelineCompare.ps1') @'
-param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, [switch]$SplitByType)
+param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, [switch]$SplitByType, $ConfigurationFolder)
 New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
 '{"OpenFindings":2,"ByKind":"Missing=2","Manual":0,"Problems":[{"Set":"Combined","Stage":"Compile Changes","Message":"conflict"}]}' | Set-Content (Join-Path $OutputPath 'summary.json')
 '@
@@ -122,7 +122,7 @@ New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
     }
 
     It 'writes compare-error.txt and exits 1 when the compare fails' {
-        Set-Content (Join-Path $tree 'tools\Invoke-PEPipelineCompare.ps1') 'param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, [switch]$SplitByType) throw ''export.ps1 unreadable'''
+        Set-Content (Join-Path $tree 'tools\Invoke-PEPipelineCompare.ps1') 'param($SourceExportPath, $TargetExportPath, $OutputPath, $TargetTenantDomain, $CompleteWorkload, [switch]$SplitByType, $ConfigurationFolder) throw ''export.ps1 unreadable'''
         $global:LASTEXITCODE = 0
         $log = & $compareScript -SourceExportPath a -TargetExportPath b -OutputPath $outDir 3>$null 6>&1 | Out-String
         $LASTEXITCODE | Should -Be 1

@@ -14,6 +14,7 @@ Each export run names itself `<Tenant>-<Workload>-v<counter>`, for example `Dev-
 
 **Drift report (choose what to apply, in the browser).** The compare pipeline also publishes `drift-report.html` in the `DriftReport` artifact
 (`tools\New-PEDriftReport.ps1`, built from the engine's own comparison, not a second one).
+The generated configuration text (one `NN-<Type>-<Phase>.ps1` per resource type and phase) is in the `Configurations\` subfolder of the artifact, so `drift-report.html`, `summary.json`, `drift.csv` and `drift.json` are the files you see first. Nothing reads that folder: the approved apply builds its own configurations from `approved.json` and the exports.
 1. Download the `DriftReport` artifact and open `drift-report.html` (a double click; it is one file, needs no server and makes no network calls).
    It has three screens, and the browser's back button works between them:
    - **Overview**: totals, then one row per workload (records in each export, how many are missing, different or only in the target, cannot be

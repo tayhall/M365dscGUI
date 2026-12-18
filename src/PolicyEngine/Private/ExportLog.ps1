@@ -113,7 +113,7 @@ function Read-PEExportLog
     $firstSegment = [regex]::new('^\s*' + $segmentPattern)
     $nextSegment = [regex]::new('\G(?:\\r\\n)?' + $segmentPattern)
 
-    $addInstance = {
+    $addOne = {
         param ([string]$Type, [int]$Depth, [string]$Body, [string]$Line, [bool]$Merged)
 
         # Completion is decided by the LAST instance line of a block: an earlier mark is withdrawn by any instance line.
@@ -184,6 +184,23 @@ function Read-PEExportLog
                 [void]$provisional.Add($Type)
             }
         }
+    }
+    # DSC writes a nested instance ('outer', then its first inner entry) as one record when the outer line is written late, and the line
+    # break between them is flattened to a literal '\r\n': '|---[2/3] outer\r\n        |---[1/1] inner<mark>'. Read that as two instance
+    # lines, so the inner counter is not missed (a nested type such as AADEntitlementManagementAccessPackageCatalogResource would read
+    # out of sequence). Only a DSC-shaped '[i/n]' directly after a deeper marker is split off, and the outer part carries no mark: the
+    # mark at the end of the record belongs to the inner entry. Everything after the counters stays tenant data, never read.
+    $embeddedInstance = '\A(\[\d+/\d+\][^\r\n]*?)\\r\\n(\s*)\|---(?=\[\d+/\d+\])'
+    $addInstance = {
+        param ([string]$Type, [int]$Depth, [string]$Body, [string]$Line, [bool]$Merged)
+        $split = [regex]::Match($Body, $embeddedInstance)
+        if ($Body -match '\A\[\d+/\d+\]' -and $split.Success -and $split.Groups[2].Length -gt $Depth)
+        {
+            & $addOne $Type $Depth $split.Groups[1].Value $split.Groups[1].Value $Merged
+            & $addInstance $Type $split.Groups[2].Length $Body.Substring($split.Length) $Line $false
+            return
+        }
+        & $addOne $Type $Depth $Body $Line $Merged
     }
     $flushPending = {
         param ([string]$Type)

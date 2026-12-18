@@ -314,6 +314,29 @@ Describe 'Read-PEExportLog on a whole-type export with the first instance on the
         $script:Merged = '[1/1] Extracting [AADGroup] using {CertificateThumbprint}...\r\n    |---[1/3] All Company' + $script:Check
     }
 
+    It 'reads a nested type whose inner entries are merged onto their outer line (catalog resources: catalog, then its resources)' {
+        $c = $script:Check
+        $type = 'AADEntitlementManagementAccessPackageCatalogResource'
+        $lines = @(
+            ('[1/1] Extracting [' + $type + '] using {CertificateThumbprint}...\r\n    |---[1/3] CatA\r\n        |---[1/2] g1' + $c),
+            "        |---[2/2] g2$c",
+            ('    |---[2/3] CatB\r\n        |---[1/1] g3' + $c),
+            ('    |---[3/3] General\r\n        |---[1/1] g4' + $c),
+            'Successful exports: {1}')
+        $r = Get-TestEntry $lines
+        $r.Entries[0].Status | Should -Be 'Ok'
+        $r.Warnings.Count | Should -Be 0
+    }
+
+    It 'a nested type still reads Incomplete when the log stops before its last catalog' {
+        $c = $script:Check
+        $lines = @(
+            ('[1/1] Extracting [AADEntitlementManagementAccessPackageCatalogResource] using {CertificateThumbprint}...\r\n    |---[1/3] CatA\r\n        |---[1/2] g1' + $c),
+            "        |---[2/2] g2$c",
+            ('    |---[2/3] CatB\r\n        |---[1/1] g3' + $c))
+        (Get-TestEntry $lines).Entries[0].Status | Should -Be 'Incomplete'
+    }
+
     It 'is Ok when the last instance completes' {
         $r = Get-TestEntry @($script:Merged, "    |---[2/3] Design$($script:Check)", "    |---[3/3] U.S. Sales$($script:Check)", 'Successful exports: {1}')
         $r.Entries[0].Status | Should -Be 'Ok'

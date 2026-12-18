@@ -412,8 +412,9 @@ Describe 'Test-PEReportBuiltIn (identical resources every tenant has)' {
         InModuleScope PolicyEngine -Parameters @{ GroupsPath = (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\DriftReportGroups.psd1') } {
             $types = @((Import-PowerShellDataFile $GroupsPath).BuiltInTypes)
             $record = [pscustomobject]@{ Properties = @{ IsBuiltIn = 'True' } }
-            Test-PEReportBuiltIn -ResourceType 'AADRoleSetting' -Record $record -BuiltInType $types | Should -BeTrue
-            Test-PEReportBuiltIn -ResourceType 'AADRoleManagementPolicyRule' -Record $record -BuiltInType $types | Should -BeTrue
+            # The settings and policy rules of a role are configured by the tenant, so an identical one counts as yours.
+            Test-PEReportBuiltIn -ResourceType 'AADRoleSetting' -Record $record -BuiltInType $types | Should -BeFalse
+            Test-PEReportBuiltIn -ResourceType 'AADRoleManagementPolicyRule' -Record $record -BuiltInType $types | Should -BeFalse
             Test-PEReportBuiltIn -ResourceType 'AADRoleDefinition' -Record $record -BuiltInType $types | Should -BeTrue
             Test-PEReportBuiltIn -ResourceType 'AADGroup' -Record $record -BuiltInType $types | Should -BeFalse
         }

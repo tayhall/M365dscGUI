@@ -64,6 +64,13 @@ param
     # items it would apply are exactly the ones the Test showed (so what was approved is what runs).
     [string]$ReviewedPath = '',
 
+    # Apply mode: a configuration that is not fully done is applied again (only what is left is changed), up to this many passes in all, with this
+    # many seconds between passes (a just-created object is often not findable for a short while). It stops early when a pass changes nothing.
+    [ValidateRange(1, 10)]
+    [int]$MaxPasses = 3,
+    [ValidateRange(0, 600)]
+    [int]$RetryWaitSeconds = 45,
+
     # ---- Test hooks: the defaults are the real scripts. The pipeline never sets these. ----
     [string]$ApprovalsRoot = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'approvals'),
     [string]$ConfigPath = (Join-Path $PSScriptRoot '..\config'),
@@ -162,6 +169,7 @@ $configResults = [System.Collections.Generic.List[object]]::new()
 $aborted = $null
 $testFailures = [System.Collections.Generic.List[string]]::new()
 $testInDesired = @{}
+$passLog = [System.Collections.Generic.List[string]]::new()
 
 try
 {
@@ -199,20 +207,37 @@ try
                 $mof = Get-ChildItem -LiteralPath (Join-Path (Join-Path $buildPath 'MOF') $config.Name) -Filter *.mof | Select-Object -First 1
                 "== Apply $($config.Name)"
                 $entry = [pscustomobject]@{ ConfigurationName = [string]$config.ConfigurationName; Ran = $false; Error = $null; InDesiredState = @(); NotInDesiredState = @() }
-                try
+                $previous = $null
+                for ($pass = 1; $pass -le $MaxPasses; $pass++)
                 {
-                    $applied = & $runLcm $mof.FullName 'Apply'
-                    $entry.Ran = $true
-                    $entry.InDesiredState = @($applied.InDesiredState)
-                    $entry.NotInDesiredState = @($applied.NotInDesiredState)
-                    if ($applied.Error) { $entry.Error = [string]$applied.Error }
-                    "In desired state: $(@($applied.InDesiredState).Count); not in desired state: $(@($applied.NotInDesiredState).Count)"
-                    @($applied.NotInDesiredState) | ForEach-Object { "  $(& $protect -Text ([string]$_.ResourceId) -SingleLine) $(& $protect -Text ([string]$_.Error) -SingleLine)" }
-                }
-                catch
-                {
-                    $entry.Error = $_.Exception.Message
-                    "  $($config.Name) failed: $(& $protect -Text $entry.Error -SingleLine)"
+                    if ($pass -gt 1)
+                    {
+                        "== Apply $($config.Name), pass $pass of $MaxPasses (only what is left; waiting $RetryWaitSeconds s first)"
+                        if ($RetryWaitSeconds -gt 0) { Start-Sleep -Seconds $RetryWaitSeconds }
+                    }
+                    $entry.Error = $null
+                    try
+                    {
+                        $applied = & $runLcm $mof.FullName 'Apply'
+                        $entry.Ran = $true
+                        $entry.InDesiredState = @($applied.InDesiredState)
+                        $entry.NotInDesiredState = @($applied.NotInDesiredState)
+                        if ($applied.Error) { $entry.Error = [string]$applied.Error }
+                        "In desired state: $(@($applied.InDesiredState).Count); not in desired state: $(@($applied.NotInDesiredState).Count)"
+                        @($applied.NotInDesiredState) | ForEach-Object { "  $(& $protect -Text ([string]$_.ResourceId) -SingleLine) $(& $protect -Text ([string]$_.Error) -SingleLine)" }
+                    }
+                    catch
+                    {
+                        $entry.Error = $_.Exception.Message
+                        "  $($config.Name) failed: $(& $protect -Text $entry.Error -SingleLine)"
+                    }
+                    $left = @($entry.NotInDesiredState).Count
+                    $passLog.Add("$($config.Name): pass $pass, $(@($entry.InDesiredState).Count) in the desired state, $left left$(if ($entry.Error) { ', error' })")
+                    if ($left -eq 0 -and -not $entry.Error) { break }
+                    # The same resources failing for the same reasons as the pass before: another pass will not help.
+                    $signature = (@($entry.NotInDesiredState | ForEach-Object { "$($_.ResourceId)|$($_.Error)" } | Sort-Object) + [string]$entry.Error) -join "`n"
+                    if ($signature -eq $previous) { "No change since the last pass: not trying $($config.Name) again."; break }
+                    $previous = $signature
                 }
                 # Carry on with the next configuration: apply what can be applied, then report what is left.
                 $configResults.Add($entry)
@@ -260,10 +285,18 @@ $result = & (Join-Path $PSScriptRoot 'Get-ApplyResult.ps1') -Item $outcomes -Con
 $plan = @(& $planOf $outcomes $withRemovals)
 [ordered]@{ Mode = $Mode; IncludeRemovals = $withRemovals; Lines = $plan } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $OutputPath 'plan.json') -Encoding utf8
 $md = [System.Collections.Generic.List[string]]::new()
-$md.Add("# $Mode of the approved list on $TargetTenant")
+$md.Add($(if ($Mode -eq 'Apply') { "# Result of applying the approved list on $TargetTenant" } else { "# Test of the approved list on $TargetTenant" }))
 $md.Add('')
 $md.Add("List: $(Split-Path $listFull -Leaf). Removals: $IncludeRemovals. $($plan.Count) item(s) to change.")
 $md.Add('')
+if ($Mode -eq 'Apply')
+{
+    $tt = $result.Totals
+    $md.Add("**$(if ($result.Complete) { 'Done' } else { 'Not finished' }):** Applied $($tt.Applied), already in place $($tt.NoActionRequired), failed $($tt.Failed), not generated $($tt.NotGenerated), skipped $($tt.Skipped) (of $($tt.Items) approved items).")
+    $md.Add('')
+    if ($passLog.Count -gt 0) { foreach ($line in $passLog) { $md.Add("- $line") }; $md.Add('') }
+    if (-not $result.Complete) { $md.Add('Running the same approved list again only has the items below to do.'); $md.Add('') }
+}
 foreach ($group in @($result.Items | Where-Object { $_.Outcome -in 'ToApply', 'Applied', 'Failed' } | Group-Object Action, ResourceType | Sort-Object Name))
 {
     $md.Add("**$($group.Group[0].Action) $($group.Group[0].ResourceType)** ($($group.Count))")

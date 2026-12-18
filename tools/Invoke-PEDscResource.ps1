@@ -31,7 +31,11 @@ param
     [ValidateRange(1, 10)]
     [int]$VerifyTries = 3,
     [ValidateRange(0, 120)]
-    [int]$VerifyWaitSeconds = 10
+    [int]$VerifyWaitSeconds = 10,
+
+    # A failed Set is tried again up to this many times in all, this many seconds apart.
+    [int]$SetTries = 2,
+    [int]$SetWaitSeconds = 20
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,7 +75,12 @@ try
             $ok = & $test
             if (-not $ok -and $Mode -eq 'Apply')
             {
-                $null = M365DSC.PSDesiredStateConfiguration\Invoke-DscResource @invoke -Method Set
+                # A Set that fails is tried again after a short wait: an object created a moment ago is often not findable yet.
+                for ($setTry = 1; ; $setTry++)
+                {
+                    try { $null = M365DSC.PSDesiredStateConfiguration\Invoke-DscResource @invoke -Method Set; break }
+                    catch { if ($setTry -ge $SetTries) { throw }; if ($SetWaitSeconds -gt 0) { Start-Sleep -Seconds $SetWaitSeconds } }
+                }
                 for ($try = 1; $try -le $VerifyTries -and -not $ok; $try++)
                 {
                     if ($try -gt 1 -and $VerifyWaitSeconds -gt 0) { Start-Sleep -Seconds $VerifyWaitSeconds }

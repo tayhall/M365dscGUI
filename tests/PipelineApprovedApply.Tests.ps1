@@ -22,7 +22,17 @@ Copy-Item -Path (Join-Path $env:PE_FAKE_BUILD_DIR '*') -Destination $OutputPath 
 param ($MofPath, $Mode)
 $dir = Split-Path $MofPath
 Add-Content $env:PE_FAKE_LOG ("lcm $Mode " + (Split-Path $dir -Leaf))
-Get-Content (Join-Path $dir "lcm-$Mode.json") -Raw
+# The Nth Apply of a configuration answers with lcm-Apply<N>.json when that exists (a retry that gets further), else lcm-Apply.json.
+$file = Join-Path $dir "lcm-$Mode.json"
+if ($Mode -eq 'Apply')
+{
+    $counter = Join-Path $dir 'apply-count.txt'
+    $n = 1 + $(if (Test-Path $counter) { [int](Get-Content $counter) } else { 0 })
+    Set-Content $counter $n
+    $nth = Join-Path $dir "lcm-Apply$n.json"
+    if (Test-Path $nth) { $file = $nth }
+}
+Get-Content $file -Raw
 '@
         Set-Content (Join-Path $fakes 'Connect.ps1') -Value @'
 param ($Environment, $Role, $ExpectedThumbprint, [switch]$ThumbprintOnly, $ConfigPath)
@@ -63,8 +73,9 @@ Add-Content $env:PE_FAKE_LOG "disconnect $Slug $Role"
             $dir = Join-Path $s "MOF\$($c.Name)"
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
             Set-Content (Join-Path $dir 'localhost.mof') -Value '// fake'
-            foreach ($mode in 'Test', 'Apply')
+            foreach ($mode in 'Test', 'Apply', 'Apply2', 'Apply3')
             {
+                if ($mode -in 'Apply2', 'Apply3' -and -not $Lcm["$($c.Name)|$mode"]) { continue }
                 $answer = $Lcm["$($c.Name)|$mode"]
                 if (-not $answer) { $answer = @{ InDesiredState = @(); NotInDesiredState = @() } }
                 $answer | ConvertTo-Json -Depth 4 -Compress | Set-Content (Join-Path $dir "lcm-$mode.json")
@@ -89,7 +100,7 @@ Add-Content $env:PE_FAKE_LOG "disconnect $Slug $Role"
         if ($Reviewed) { $extra.ReviewedPath = $Reviewed }
         $messages = & $script:Script @extra -ListPath $List -TargetTenant $Target -SourceTenant $Source -SourceExportPath $PreProd -TargetExportPath $Dev -OutputPath $World.Out -Mode $Mode -IncludeRemovals $IncludeRemovals `
             -ApprovalsRoot (Join-Path $World.Root 'approvals') -ConfigPath (Join-Path $World.Root 'cfg') `
-            -BuildScript (Join-Path $fakes 'Build.ps1') -LcmScript (Join-Path $fakes 'Lcm.ps1') -LcmHost $script:Pwsh `
+            -BuildScript (Join-Path $fakes 'Build.ps1') -LcmScript (Join-Path $fakes 'Lcm.ps1') -LcmHost $script:Pwsh -RetryWaitSeconds 0 `
             -ConnectScript (Join-Path $fakes 'Connect.ps1') -DisconnectScript (Join-Path $fakes 'Disconnect.ps1') 6>&1 3>$null
         @($messages | ForEach-Object { "$_" })
     }
@@ -293,6 +304,46 @@ Describe 'pipelines\scripts\Invoke-PipelineApprovedApply.ps1 test and apply' {
         ($result.Items | Where-Object Key -eq 'Marketing').Outcome | Should -Be 'Applied'
         $total = $result.Totals.Applied + $result.Totals.NoActionRequired + $result.Totals.NotGenerated + $result.Totals.Failed + $result.Totals.Skipped
         $total | Should -Be $result.Totals.Items
+    }
+
+    It 'applies again what is left, and reports the finished result when the second pass completes it' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{
+            '01-AADGroup-Changes|Apply'  = @{ InDesiredState = @(); NotInDesiredState = @(@{ ResourceId = '[AADGroup]AADGroup-Finance'; Error = 'not found yet' }) }
+            '01-AADGroup-Changes|Apply2' = @{ InDesiredState = @('[AADGroup]AADGroup-Finance'); NotInDesiredState = @() } }
+        $messages = Invoke-ApprovedApply $w -Mode Apply
+        @(Get-Log $w | Where-Object { $_ -eq 'lcm Apply 01-AADGroup-Changes' }).Count | Should -Be 2
+        ($messages -join "`n") | Should -Not -Match 'SucceededWithIssues'
+        (Get-Content (Join-Path $w.Out 'result.json') -Raw | ConvertFrom-Json).Complete | Should -BeTrue
+        $md = Get-Content (Join-Path $w.Out 'plan.md') -Raw
+        $md | Should -Match 'Result of applying'
+        $md | Should -Match 'Done'
+        $md | Should -Match 'pass 1, 0 in the desired state, 1 left'
+        $md | Should -Match 'pass 2, 1 in the desired state, 0 left'
+    }
+
+    It 'does not apply again when the same resource fails for the same reason, and the report says what is left' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{
+            '01-AADGroup-Changes|Apply' = @{ InDesiredState = @(); NotInDesiredState = @(@{ ResourceId = '[AADGroup]AADGroup-Finance'; Error = 'Insufficient privileges' }) } }
+        $messages = Invoke-ApprovedApply $w -Mode Apply
+        @(Get-Log $w | Where-Object { $_ -eq 'lcm Apply 01-AADGroup-Changes' }).Count | Should -Be 2
+        ($messages -join "`n") | Should -Match 'No change since the last pass'
+        ($messages -join "`n") | Should -Match 'SucceededWithIssues'
+        (Get-Content (Join-Path $w.Out 'plan.md') -Raw) | Should -Match 'Not finished'
+    }
+
+    It 'stops after MaxPasses even while each pass gets further' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'A' 'PE_AADGroup_Changes'), (Row Create 'B' 'PE_AADGroup_Changes'), (Row Create 'C' 'PE_AADGroup_Changes')) @{
+            '01-AADGroup-Changes|Apply'  = @{ InDesiredState = @(); NotInDesiredState = @(@{ ResourceId = '[AADGroup]AADGroup-A'; Error = 'e1' }, @{ ResourceId = '[AADGroup]AADGroup-B'; Error = 'e1' }, @{ ResourceId = '[AADGroup]AADGroup-C'; Error = 'e1' }) }
+            '01-AADGroup-Changes|Apply2' = @{ InDesiredState = @('[AADGroup]AADGroup-A'); NotInDesiredState = @(@{ ResourceId = '[AADGroup]AADGroup-B'; Error = 'e2' }, @{ ResourceId = '[AADGroup]AADGroup-C'; Error = 'e2' }) }
+            '01-AADGroup-Changes|Apply3' = @{ InDesiredState = @('[AADGroup]AADGroup-A', '[AADGroup]AADGroup-B'); NotInDesiredState = @(@{ ResourceId = '[AADGroup]AADGroup-C'; Error = 'e3' }) } }
+        $null = Invoke-ApprovedApply $w -Mode Apply
+        @(Get-Log $w | Where-Object { $_ -eq 'lcm Apply 01-AADGroup-Changes' }).Count | Should -Be 3
+        $result = Get-Content (Join-Path $w.Out 'result.json') -Raw | ConvertFrom-Json
+        ($result.Items | Where-Object Key -eq 'A').Outcome | Should -Be 'Applied'
+        ($result.Items | Where-Object Key -eq 'C').Outcome | Should -Be 'Failed'
     }
 
     It 'leaves an approved Remove Skipped, and ends with issues, when removals were not included' {

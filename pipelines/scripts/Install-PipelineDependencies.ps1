@@ -36,14 +36,19 @@ New-Item -ItemType Directory -Force -Path $ModulePath | Out-Null
 
 # The LCM runs in Windows PowerShell 5.1 and relays each Microsoft365DSC call into PowerShell 7 over the PowerShell.7 WinRM endpoint. A fresh
 # agent (a Microsoft-hosted image, for example) does not have it, and the LCM test then fails with "requires PowerShell Core ... WinRM".
-# This is the command DSC's own error message asks for; it is skipped when the endpoint exists. Not run for a test with a different module path.
+# This is the command DSC's own error message asks for; it is skipped when the endpoint exists, and only run on a Microsoft-hosted (throwaway) agent. Not run for a test with a different module path.
 if (-not $PSBoundParameters.ContainsKey('ModulePath'))
 {
     $endpoint = try { Get-PSSessionConfiguration -Name 'PowerShell.7' -ErrorAction Stop } catch { $null }
     if ($endpoint) { 'ok        WinRM endpoint PowerShell.7' }
+    elseif ($env:AGENT_ISSELFHOSTED -ne '0')
+    {
+        # Turning remoting on opens a WinRM listener and a firewall rule: not something a pipeline run does to a machine that outlives it.
+        throw "The PowerShell.7 WinRM endpoint is missing on this self-hosted agent and the LCM needs it. Set it up once, from an elevated PowerShell 7 on the agent (or in its image): Enable-PSRemoting -Force -SkipNetworkProfileCheck. See docs\apply-mechanics.md."
+    }
     else
     {
-        'WinRM endpoint PowerShell.7 is missing: running Enable-PSRemoting -Force -SkipNetworkProfileCheck'
+        'WinRM endpoint PowerShell.7 is missing on this Microsoft-hosted agent (a throwaway VM): running Enable-PSRemoting -Force -SkipNetworkProfileCheck'
         Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
         if (-not $(try { Get-PSSessionConfiguration -Name 'PowerShell.7' -ErrorAction Stop } catch { $null })) { throw 'Enable-PSRemoting ran but the PowerShell.7 endpoint is still missing. Run it from an elevated PowerShell 7 on the agent.' }
         'enabled   WinRM endpoint PowerShell.7'

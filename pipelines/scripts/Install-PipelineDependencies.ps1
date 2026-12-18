@@ -34,6 +34,22 @@ if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Adm
 }
 New-Item -ItemType Directory -Force -Path $ModulePath | Out-Null
 
+# The LCM runs in Windows PowerShell 5.1 and relays each Microsoft365DSC call into PowerShell 7 over the PowerShell.7 WinRM endpoint. A fresh
+# agent (a Microsoft-hosted image, for example) does not have it, and the LCM test then fails with "requires PowerShell Core ... WinRM".
+# This is the command DSC's own error message asks for; it is skipped when the endpoint exists. Not run for a test with a different module path.
+if (-not $PSBoundParameters.ContainsKey('ModulePath'))
+{
+    $endpoint = try { Get-PSSessionConfiguration -Name 'PowerShell.7' -ErrorAction Stop } catch { $null }
+    if ($endpoint) { 'ok        WinRM endpoint PowerShell.7' }
+    else
+    {
+        'WinRM endpoint PowerShell.7 is missing: running Enable-PSRemoting -Force -SkipNetworkProfileCheck'
+        Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
+        if (-not $(try { Get-PSSessionConfiguration -Name 'PowerShell.7' -ErrorAction Stop } catch { $null })) { throw 'Enable-PSRemoting ran but the PowerShell.7 endpoint is still missing. Run it from an elevated PowerShell 7 on the agent.' }
+        'enabled   WinRM endpoint PowerShell.7'
+    }
+}
+
 # Both PowerShell 5.1 and 7 must find the folder; the LCM needs it in the machine PSModulePath.
 $machinePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
 if (@($machinePath -split ';') -notcontains $ModulePath)

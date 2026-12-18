@@ -94,8 +94,12 @@ try
                     {
                         $said = @(M365DSC.PSDesiredStateConfiguration\Invoke-DscResource @invoke -Method Test -Verbose 4>&1 |
                                 Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { [string]$_.Message } |
-                                Where-Object { $_ -match 'differ|drift|not in the desired|mismatch|Current|Desired' } | Select-Object -First 12 |
-                                ForEach-Object { $_.Substring(0, [Math]::Min($_.Length, 300)) })
+                                Where-Object { $_ -match 'differ|drift|mismatch' -and $_ -notmatch 'Current Values|Target Values|Desired Values' } | Select-Object -First 12 |
+                                ForEach-Object {
+                                    # Names of the properties only: a line that names a credential, secret, key or thumbprint is withheld, the rest is cut short.
+                                    if ($_ -match 'secret|password|credential|thumbprint|token|key') { '(line withheld: it names a sensitive property)' }
+                                    else { $_.Substring(0, [Math]::Min($_.Length, 200)) }
+                                })
                         if ($said.Count -gt 0) { $detail = '. DSC said: ' + ($said -join ' | ') }
                     }
                     catch { }

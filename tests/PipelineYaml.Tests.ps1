@@ -60,7 +60,8 @@ Describe 'pipelines\scripts\New-PipelineYaml.ps1 and the approved-apply pipeline
 
     It 'downloads the two export runs the list names, by run id' {
         $text = Get-ApplyText (New-Yaml (New-Settings))
-        ([regex]::Matches($text, 'task: DownloadPipelineArtifact@2')).Count | Should -Be 2
+        # Both stages download the same two runs.
+        ([regex]::Matches($text, 'task: DownloadPipelineArtifact@2')).Count | Should -Be 4
         $text | Should -Match "pipelineId: '\`$\(SOURCE_RUN\)'"
         $text | Should -Match "pipelineId: '\`$\(TARGET_RUN\)'"
         $text | Should -Match "buildVersionToDownload: 'specific'"
@@ -75,10 +76,14 @@ Describe 'pipelines\scripts\New-PipelineYaml.ps1 and the approved-apply pipeline
         $text | Should -Not -Match "-ListPath '\$\{\{ parameters.approvalFile \}\}'"
     }
 
-    It 'is gated by the environment approval, tests by default, and always removes the certificate' {
+    It 'tests first, then applies behind the environment approval in the same run, and always removes the certificate' {
         $text = Get-ApplyText (New-Yaml (New-Settings))
-        $text | Should -Match "(?s)environment:\s+name: 'm365-dev'"
-        $text | Should -Match '(?s)name: mode.*?default: Test'
+        $text | Should -Match "(?s)- stage: Test.*?-Mode 'Test'.*?artifact: ApprovedPlan.*?- stage: Apply.*?dependsOn: Test.*?environment:\s+name: 'm365-dev'.*?-Mode 'Apply' -ReviewedPath"
+        # Only the Apply stage is behind the environment; the Test stage writes nothing.
+        ([regex]::Matches($text, '(?m)^\s+environment:')).Count | Should -Be 1
+        $text | Should -Not -Match '(?m)^  - name: mode\b'
+        $text | Should -Not -Match 'parameters\.mode'
+        ([regex]::Matches($text, 'Disconnect-PipelineTenant\.ps1')).Count | Should -Be 2
         $text | Should -Match '(?s)Disconnect-PipelineTenant\.ps1.*?condition: always\(\)'
         $text | Should -Match 'ApprovedApplyReport'
     }
@@ -95,7 +100,7 @@ Describe 'pipelines\scripts\New-PipelineYaml.ps1 and the approved-apply pipeline
     It 'parses as YAML with the cleanup step last, when a YAML module is available' -Skip:(-not (Get-Module -ListAvailable powershell-yaml)) {
         Import-Module powershell-yaml
         $doc = ConvertFrom-Yaml (Get-Content (Join-Path (New-Yaml (New-Settings)) 'Apply-Approved-Dev.yaml') -Raw)
-        $steps = @($doc.jobs[0].strategy.runOnce.deploy.steps)
+        $steps = @($doc.stages[1].jobs[0].strategy.runOnce.deploy.steps)
         $steps[-1].condition | Should -Not -BeNullOrEmpty
     }
 }
@@ -118,9 +123,10 @@ Describe 'the bump-pins pipeline' {
 }
 
 Describe 'the retention step of the approved apply' {
-    It 'only runs when applying, so repeated Test runs do not pile up leases' {
+    It 'only runs in the Apply stage, so Test runs that are rejected do not pile up leases' {
         $text = Get-ApplyText (New-Yaml (New-Settings))
-        $text | Should -Match "(?s)displayName: Keep the two export runs.*?condition: eq\('\$\{\{ parameters.mode \}\}', 'Apply'\)"
+        ([regex]::Matches($text, 'Keep the two export runs')).Count | Should -Be 1
+        $text.IndexOf('Keep the two export runs') | Should -BeGreaterThan $text.IndexOf('- stage: Apply')
     }
 }
 
@@ -408,14 +414,14 @@ Describe 'the approved apply: one pipeline per target tenant' {
             $text = Get-ApplyText $out $target
             $text | Should -Not -Match '(?m)^  - name: (target|pool|pools|environment|environments)\b'
             $text | Should -Not -Match 'parameters\.(target|pool|environment)\b'
-            $text | Should -Match '(?s)- name: approvalFile.*?- name: mode.*?- name: includeRemovals.*?- name: maxAgeDays'
+            $text | Should -Match '(?s)- name: approvalFile.*?- name: includeRemovals.*?- name: maxAgeDays'
         }
     }
 
     It 'each target runs from its own branch, falling back to DefaultBranch, and the other pipelines keep DefaultBranch' {
         $out = New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod'; DefaultBranch = 'main'; DevBranch = 'develop'; PreProdBranch = 'preprod' })
         $dev = Get-ApplyText $out 'Dev'
-        ([regex]::Matches($dev, "-DefaultBranch 'develop'")).Count | Should -Be 2
+        ([regex]::Matches($dev, "-DefaultBranch 'develop'")).Count | Should -Be 4
         (Get-ApplyText $out 'PreProd') | Should -Match "-DefaultBranch 'preprod'"
         (Get-ApplyText $out 'Prod') | Should -Match "-DefaultBranch 'main'"
         (Get-Content (Join-Path $out 'Bump-Dsc-Pin.yaml') -Raw) | Should -Match "PE_DEFAULT_BRANCH: 'main'"
@@ -451,7 +457,7 @@ Describe 'template expressions are only where Azure DevOps allows them' {
         {
             $text = Get-Content (Join-Path $out $name) -Raw
             $text | Should -Not -Match '(?m)^pool:\s*\r?\n\s+\$\{\{'
-            $text | Should -Match '(?m)^    pool:\s*\r?\n\s+name: (\$\{\{ variables\.poolName \}\}|''[^'']+'')'
+            $text | Should -Match '(?m)^ {4,8}pool:\s*\r?\n\s+name: (\$\{\{ variables\.poolName \}\}|''[^'']+'')'
         }
     }
 }

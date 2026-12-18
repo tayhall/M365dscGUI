@@ -59,6 +59,10 @@ param
     [ValidatePattern('\A[A-Za-z0-9._/-]{1,100}\z')]
     [string]$DefaultBranch = 'main',
 
+    # Apply after a Test in the same run: the folder that holds the Test stage's result.json. The Apply refuses to write anything unless the
+    # items it would apply are exactly the ones the Test showed (so what was approved is what runs).
+    [string]$ReviewedPath = '',
+
     # ---- Test hooks: the defaults are the real scripts. The pipeline never sets these. ----
     [string]$ApprovalsRoot = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'approvals'),
     [string]$ConfigPath = (Join-Path $PSScriptRoot '..\config'),
@@ -116,6 +120,26 @@ $outcomes = @(Get-Content -LiteralPath (Join-Path $buildPath 'outcomes.json') -R
 "Approved list: $(Split-Path $listFull -Leaf); mode $Mode; removals $IncludeRemovals"
 'Approved items (the same counts the report showed):'
 @($summary.Lines) | ForEach-Object { "  $_" }
+
+# What this run would change, one line per item ("Create AADGroup 'Finance'"). Used for the plan and for the check against the reviewed Test.
+$planLine = { param ($row) "$($row.Action) $($row.ResourceType) '$($row.Key)'" }
+$planOf = { param ($rows, [bool]$removals) @($rows | Where-Object { $_.Outcome -eq 'ToApply' -and ($removals -or $_.Action -ne 'Remove') } | ForEach-Object { & $planLine $_ } | Sort-Object) }
+if ($Mode -eq 'Apply' -and $ReviewedPath)
+{
+    $reviewedFile = Join-Path $ReviewedPath 'plan.json'
+    if (-not (Test-Path -LiteralPath $reviewedFile)) { throw "No plan.json from the Test stage in $ReviewedPath. Nothing was applied." }
+    $reviewed = Get-Content -LiteralPath $reviewedFile -Raw | ConvertFrom-Json
+    if ($reviewed.Mode -ne 'Test') { throw "The reviewed plan is from a $($reviewed.Mode) run, not a Test. Nothing was applied." }
+    if ([bool]$reviewed.IncludeRemovals -ne $withRemovals) { throw 'The Test stage and this Apply do not agree on whether removals are included. Nothing was applied.' }
+    $was = @($reviewed.Lines | Sort-Object)
+    $now = @(& $planOf $outcomes $withRemovals)
+    if (($was -join "`n") -cne ($now -join "`n"))
+    {
+        $added = @($now | Where-Object { $_ -cnotin $was }); $gone = @($was | Where-Object { $_ -cnotin $now })
+        throw "The plan changed since the Test stage that was approved. New: $($added.Count) ($($added -join '; ')). No longer planned: $($gone.Count) ($($gone -join '; ')). Nothing was applied: run the pipeline again to review the new plan."
+    }
+    "The items to apply are exactly the $($now.Count) the Test stage showed."
+}
 
 # The configurations to run, in order: all Changes, then Removals only when asked for (G6).
 $configs = @($summary.Configs | Where-Object { $_.Name -notlike '*-Removals' -or $withRemovals })
@@ -226,6 +250,29 @@ $result = & (Join-Path $PSScriptRoot 'Get-ApplyResult.ps1') -Item $outcomes -Con
     Complete        = $result.Complete
     Items           = $result.Items
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputPath 'result.json') -Encoding utf8
+
+# The plan: what an Apply of this list would do, shown on the run's Summary tab for whoever approves, and kept for the Apply stage to check against.
+$plan = @(& $planOf $outcomes $withRemovals)
+[ordered]@{ Mode = $Mode; IncludeRemovals = $withRemovals; Lines = $plan } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $OutputPath 'plan.json') -Encoding utf8
+$md = [System.Collections.Generic.List[string]]::new()
+$md.Add("# $Mode of the approved list on $TargetTenant")
+$md.Add('')
+$md.Add("List: $(Split-Path $listFull -Leaf). Removals: $IncludeRemovals. $($plan.Count) item(s) to change.")
+$md.Add('')
+foreach ($group in @($result.Items | Where-Object { $_.Outcome -in 'ToApply', 'Applied', 'Failed' } | Group-Object Action, ResourceType | Sort-Object Name))
+{
+    $md.Add("**$($group.Group[0].Action) $($group.Group[0].ResourceType)** ($($group.Count))")
+    foreach ($row in $group.Group) { $md.Add("- $(& $protect -Text ([string]$row.Key) -SingleLine) ($($row.Outcome)$(if ($row.Reason) { ': ' + (& $protect -Text ([string]$row.Reason) -SingleLine) }))") }
+    $md.Add('')
+}
+$other = @($result.Items | Where-Object { $_.Outcome -in 'NoActionRequired', 'NotGenerated', 'Skipped' })
+if ($other.Count -gt 0)
+{
+    $md.Add("**Not changed ($($other.Count))**")
+    foreach ($row in $other) { $md.Add("- $($row.Outcome): $($row.Action) $($row.ResourceType) '$(& $protect -Text ([string]$row.Key) -SingleLine)'$(if ($row.Reason) { ': ' + (& $protect -Text ([string]$row.Reason) -SingleLine) })") }
+}
+$md -join "`n" | Set-Content -LiteralPath (Join-Path $OutputPath 'plan.md') -Encoding utf8
+Write-Host "##vso[task.uploadsummary]$(Join-Path $OutputPath 'plan.md')"
 
 $t = $result.Totals
 'Outcomes: Applied {0}, NoActionRequired {1}, NotGenerated {2}, Failed {3}, Skipped {4}{5} (of {6} approved items)' -f $t.Applied, $t.NoActionRequired, $t.NotGenerated, $t.Failed, $t.Skipped, $(if ($Mode -eq 'Test') { ", would apply $($t.ToApply)" } else { '' }), $t.Items

@@ -40,8 +40,7 @@ Outside the pipeline (for example two local exports) run `tools\New-PEDriftRepor
 sides in the page and the list (the defaults are PreProd, Dev and `dev`). The report needs the two export run ids; the compare pipeline passes them.
 A manual run of `Invoke-PipelineCompare.ps1` without numeric `-PreProdRun` / `-DevRun` skips the report and says so.
 
-**Approved apply (`Apply-Approved-<Target>.yaml`): apply only what was approved.** One pipeline per target tenant (the tenant the list changes: Dev, PreProd or Prod); its service connection, agent pool and approval environment are written in at generation, and the list must name the same tenant or the run stops before anything is downloaded. Parameters: `approvalFile` (a path inside `approvals/`, starting at `approvals/` and not at the project folder; prefilled with `approvals/approved.json`, editable), `mode`
-(Test or Apply), `includeRemovals`, `maxAgeDays` (default 7). The safe order is a `Test` run first, then an `Apply` run:
+**Approved apply (`Apply-Approved-<Target>.yaml`): apply only what was approved.** One pipeline per target tenant (the tenant the list changes: Dev, PreProd or Prod); its service connection, agent pool and approval environment are written in at generation, and the list must name the same tenant or the run stops before anything is downloaded. Parameters: `approvalFile` (a path inside `approvals/`, starting at `approvals/` and not at the project folder; prefilled with `approvals/approved.json`, editable), `includeRemovals`, `maxAgeDays` (default 7). **One run, two stages.** Stage **Test** builds the MOFs and previews them with the LCM test, writes nothing, and puts the plan (for example `Create AADGroup 'Finance'`, grouped by action and type) on the run's Summary tab and in the `ApprovedPlan` artifact (`plan.md`, `plan.json`). Stage **Apply** then waits for the approval on the target's environment, so the approver reads the plan first (rejecting the approval applies nothing). It builds again and refuses to write anything unless the items to apply are exactly the ones in the approved `plan.json`. Steps:
 1. **Before anything else**: the run must be on the default branch (setting `DefaultBranch`, default `main`) and the list must be inside
    `approvals/` and pass the strict format rules. It then downloads the two export runs the list names (by run id, from the pipelines whose
    numbers are in `ExportPreProdPipelineId` / `ExportDevPipelineId`) and asks Azure DevOps to keep them, so the same list can be applied again later
@@ -50,7 +49,7 @@ A manual run of `Invoke-PipelineCompare.ps1` without numeric `-PreProdRun` / `-D
    "reported N items but only M were returned" line, or no `export.log`), if an export is not the one the list names (SHA-256), if the Dev export is
    older than `maxAgeDays`, or if the list is for another tenant than `dev`. Then it compiles one MOF per resource type and phase for the approved
    items only, and prints the counts per type and action ("Create 10 AADGroup") before the approval and again at the end.
-3. **Test mode** runs the LCM test of every configuration (the preview of what would change) and writes nothing to Dev. **Apply mode** runs every
+3. **The Test stage** runs the LCM test of every configuration (the preview of what would change) and writes nothing to Dev. **The Apply stage** runs every
    test first, then applies the configurations in order (all Changes, then Removals only with `includeRemovals`), and carries on after a failed
    resource: it applies what it can and reports what is left. There is no rollback (DSC has none).
 4. **Every approved item ends in exactly one outcome**, listed in `result.json` (artifact `ApprovedApplyReport`): `Applied`, `NoActionRequired`

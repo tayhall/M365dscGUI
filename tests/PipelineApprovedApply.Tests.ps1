@@ -75,7 +75,7 @@ Add-Content $env:PE_FAKE_LOG "disconnect $Slug $Role"
 
     function Invoke-ApprovedApply
     {
-        param ($World, [string]$Mode = 'Test', [string]$IncludeRemovals = 'False', [string]$List, [string]$PreProd, [string]$Dev, [string]$Target = 'Dev', [string]$Source = 'PreProd')
+        param ($World, [string]$Mode = 'Test', [string]$IncludeRemovals = 'False', [string]$List, [string]$PreProd, [string]$Dev, [string]$Target = 'Dev', [string]$Source = 'PreProd', [string]$Reviewed = '')
         if (-not $List) { $List = Join-Path $World.Root 'approvals\a.json' }
         foreach ($name in 'pre', 'dev')
         {
@@ -85,7 +85,9 @@ Add-Content $env:PE_FAKE_LOG "disconnect $Slug $Role"
         if (-not $PreProd) { $PreProd = Join-Path $World.Root 'exp\pre' }
         if (-not $Dev) { $Dev = Join-Path $World.Root 'exp\dev' }
         $fakes = Join-Path $World.Root 'fakes'
-        $messages = & $script:Script -ListPath $List -TargetTenant $Target -SourceTenant $Source -SourceExportPath $PreProd -TargetExportPath $Dev -OutputPath $World.Out -Mode $Mode -IncludeRemovals $IncludeRemovals `
+        $extra = @{}
+        if ($Reviewed) { $extra.ReviewedPath = $Reviewed }
+        $messages = & $script:Script @extra -ListPath $List -TargetTenant $Target -SourceTenant $Source -SourceExportPath $PreProd -TargetExportPath $Dev -OutputPath $World.Out -Mode $Mode -IncludeRemovals $IncludeRemovals `
             -ApprovalsRoot (Join-Path $World.Root 'approvals') -ConfigPath (Join-Path $World.Root 'cfg') `
             -BuildScript (Join-Path $fakes 'Build.ps1') -LcmScript (Join-Path $fakes 'Lcm.ps1') -LcmHost $script:Pwsh `
             -ConnectScript (Join-Path $fakes 'Connect.ps1') -DisconnectScript (Join-Path $fakes 'Disconnect.ps1') 6>&1 3>$null
@@ -183,6 +185,54 @@ Describe 'pipelines\scripts\Invoke-PipelineApprovedApply.ps1 export folders' {
         New-Item -ItemType Directory -Path $empty | Out-Null
         { Invoke-ApprovedApply $w -PreProd $empty -Dev $empty } | Should -Throw '*export.ps1*PreProdExport*'
         @(Get-Log $w).Count | Should -Be 0
+    }
+}
+
+Describe 'pipelines\scripts\Invoke-PipelineApprovedApply.ps1 plan and reviewed apply' {
+    It 'writes the plan (what an Apply would do) as plan.md for the run summary and plan.json, grouped by action and type' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes'), (Row Create 'Sales' 'PE_AADGroup_Changes')) @{}
+        $messages = Invoke-ApprovedApply $w
+        $plan = Get-Content (Join-Path $w.Out 'plan.json') -Raw | ConvertFrom-Json
+        $plan.Mode | Should -Be 'Test'
+        @($plan.Lines) | Should -Be @("Create AADGroup 'Finance'", "Create AADGroup 'Sales'")
+        $md = Get-Content (Join-Path $w.Out 'plan.md') -Raw
+        $md | Should -Match '\*\*Create AADGroup\*\* \(2\)'
+        $md | Should -Match 'Finance'
+        ($messages -join "`n") | Should -Match 'task.uploadsummary'
+    }
+
+    It 'applies when the items are exactly the ones the Test stage showed' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{ '01-AADGroup-Changes|Apply' = @{ InDesiredState = @('[AADGroup]AADGroup-Finance'); NotInDesiredState = @() } }
+        Invoke-ApprovedApply $w | Out-Null
+        $reviewed = Join-Path $w.Root 'reviewed'
+        New-Item -ItemType Directory -Path $reviewed | Out-Null
+        Copy-Item (Join-Path $w.Out 'plan.json') $reviewed
+        Remove-Item (Join-Path $w.Root 'log.txt') -ErrorAction SilentlyContinue
+        $messages = Invoke-ApprovedApply $w -Mode Apply -Reviewed $reviewed
+        ($messages -join "`n") | Should -Match 'exactly the 1 the Test stage showed'
+        (Get-Log $w) | Should -Contain 'lcm Apply 01-AADGroup-Changes'
+    }
+
+    It 'refuses to apply anything when the plan differs from the one that was reviewed' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{}
+        Invoke-ApprovedApply $w | Out-Null
+        $reviewed = Join-Path $w.Root 'reviewed'
+        New-Item -ItemType Directory -Path $reviewed | Out-Null
+        [ordered]@{ Mode = 'Test'; IncludeRemovals = $false; Lines = @("Create AADGroup 'Other'") } | ConvertTo-Json | Set-Content (Join-Path $reviewed 'plan.json')
+        { Invoke-ApprovedApply $w -Mode Apply -Reviewed $reviewed } | Should -Throw '*plan changed*'
+        @(Get-Log $w | Where-Object { $_ -like 'lcm Apply*' }).Count | Should -Be 0
+    }
+
+    It 'refuses to apply when the reviewed plan is missing' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{}
+        $empty = Join-Path $w.Root 'reviewed'
+        New-Item -ItemType Directory -Path $empty | Out-Null
+        { Invoke-ApprovedApply $w -Mode Apply -Reviewed $empty } | Should -Throw '*No plan.json*'
+        @(Get-Log $w | Where-Object { $_ -like 'lcm Apply*' }).Count | Should -Be 0
     }
 }
 

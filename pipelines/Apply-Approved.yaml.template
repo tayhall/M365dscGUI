@@ -9,21 +9,18 @@ trigger: none
 # and skip its approval. The list must name this tenant or the run stops before anything is downloaded. The target's tenant and Writer app
 # id are in pipelines/config/__APPLY_TARGET__.psd1. The source (the reference the list was made against) is the tenant the list names; its
 # export is downloaded by run id.
-# Safe order: run with mode Test first (the counts per type and action, the LCM preview, nothing written to the target), then run Apply. Both
-# modes wait for the approval on the environment. Running the same list again only has what is left to do (what is already done is "no action
-# required").
+#
+# One run, two stages:
+#   1. Test   builds the MOFs for the approved items and previews them with the LCM test. Nothing is written to the target. The plan (for example
+#             "Create AADGroup 'Finance'") is on the run's Summary tab and in the ApprovedPlan artifact.
+#   2. Apply  waits for the approval on the environment, so the approver can read the plan first (reject the run to apply nothing). It then builds
+#             again and refuses to write anything unless the items to apply are exactly the ones the Test stage showed.
+# Running the same list again only has what is left to do (what is already done is "no action required").
 parameters:
   - name: approvalFile
     displayName: 'Approved list: a path starting with approvals/ (not the project folder name). Prefilled with the usual file; edit it to use another'
     type: string
     default: 'approvals/approved.json'
-  - name: mode
-    displayName: Test only reports what would change; Apply changes the target
-    type: string
-    default: Test
-    values:
-      - Test
-      - Apply
   - name: includeRemovals
     displayName: Also apply the approved Removes (deletes objects in the target that the source does not have)
     type: boolean
@@ -33,102 +30,196 @@ parameters:
     type: number
     default: 7
 
-jobs:
-  # An approval and check on the target's environment is the gate before anything is written.
-  - deployment: ApprovedApply
-    timeoutInMinutes: 720
-    # The pool (needs pwsh 7.6+ and local admin) and the environment are literals for this target.
-    pool:
-      __APPLY_POOL_SPEC__
-    environment:
-      name: '__APPLY_ENVIRONMENT__'
-    strategy:
-      runOnce:
-        deploy:
-          steps:
-            - checkout: self
+stages:
+  # Stage 1: the preview. No approval: it only reads the target (the LCM test).
+  - stage: Test
+    displayName: Test (preview, writes nothing)
+    jobs:
+      - job: ApprovedTest
+        timeoutInMinutes: 720
+        # The pool (needs pwsh 7.6+ and local admin) is a literal for this target.
+        pool:
+          __APPLY_POOL_SPEC__
+        steps:
+          - checkout: self
 
-            # Default branch, a path inside approvals/, the format rules, and that the list is for the target; sets SOURCE_TENANT, TARGET_TENANT,
-            # SOURCE_RUN, TARGET_RUN, SOURCE_ARTIFACT and TARGET_ARTIFACT (the two export runs the list names, and whose they are).
-            - pwsh: |
-                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Read-ApprovedList.ps1' `
-                    -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) -TargetTenant $env:PE_TARGET -DefaultBranch '__APPLY_BRANCH__'
-              displayName: Check the approved list and find its export runs
-              env:
-                PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
-                PE_TARGET: '__APPLY_TARGET__'
+          # Default branch, a path inside approvals/, the format rules, and that the list is for the target; sets SOURCE_TENANT, TARGET_TENANT,
+          # SOURCE_RUN, TARGET_RUN, SOURCE_ARTIFACT and TARGET_ARTIFACT (the two export runs the list names, and whose they are).
+          - pwsh: |
+              & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Read-ApprovedList.ps1' `
+                  -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) -TargetTenant $env:PE_TARGET -DefaultBranch '__APPLY_BRANCH__'
+            displayName: Check the approved list and find its export runs
+            env:
+              PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
+              PE_TARGET: '__APPLY_TARGET__'
 
-            # The export pipelines are found by name, so no pipeline id has to be in the settings; sets SOURCE_EXPORT_ID and TARGET_EXPORT_ID.
-            - pwsh: |
-                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-ExportPipelineIds.ps1' `
-                    -PreProdName '__EXPORT_PREPROD_PIPELINE__' -DevName '__EXPORT_DEV_PIPELINE__' __PROD_LOOKUP_ARGS__ `
-                    -Require "$env:PE_SOURCE,$env:PE_TARGET" -SourceTenant $env:PE_SOURCE -TargetTenant $env:PE_TARGET
-              displayName: Find the export pipelines
-              env:
-                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-                PE_SOURCE: $(SOURCE_TENANT)
-                PE_TARGET: $(TARGET_TENANT)
+          # The export pipelines are found by name, so no pipeline id has to be in the settings; sets SOURCE_EXPORT_ID and TARGET_EXPORT_ID.
+          - pwsh: |
+              & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-ExportPipelineIds.ps1' `
+                  -PreProdName '__EXPORT_PREPROD_PIPELINE__' -DevName '__EXPORT_DEV_PIPELINE__' __PROD_LOOKUP_ARGS__ `
+                  -Require "$env:PE_SOURCE,$env:PE_TARGET" -SourceTenant $env:PE_SOURCE -TargetTenant $env:PE_TARGET
+            displayName: Find the export pipelines
+            env:
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+              PE_SOURCE: $(SOURCE_TENANT)
+              PE_TARGET: $(TARGET_TENANT)
 
-            # The very exports the list was reviewed against, by run id (the list pins them by hash too).
-            - task: DownloadPipelineArtifact@2
-              displayName: Download the source export the list names
-              inputs:
-                buildType: 'specific'
-                project: '$(System.TeamProjectId)'
-                definition: '$(SOURCE_EXPORT_ID)'
-                buildVersionToDownload: 'specific'
-                pipelineId: '$(SOURCE_RUN)'
-                artifactName: '$(SOURCE_ARTIFACT)'
-                targetPath: '$(Pipeline.Workspace)/sourceExport'
-            - task: DownloadPipelineArtifact@2
-              displayName: Download the target export the list names
-              inputs:
-                buildType: 'specific'
-                project: '$(System.TeamProjectId)'
-                definition: '$(TARGET_EXPORT_ID)'
-                buildVersionToDownload: 'specific'
-                pipelineId: '$(TARGET_RUN)'
-                artifactName: '$(TARGET_ARTIFACT)'
-                targetPath: '$(Pipeline.Workspace)/targetExport'
+          # The very exports the list was reviewed against, by run id (the list pins them by hash too).
+          - task: DownloadPipelineArtifact@2
+            displayName: Download the source export the list names
+            inputs:
+              buildType: 'specific'
+              project: '$(System.TeamProjectId)'
+              definition: '$(SOURCE_EXPORT_ID)'
+              buildVersionToDownload: 'specific'
+              pipelineId: '$(SOURCE_RUN)'
+              artifactName: '$(SOURCE_ARTIFACT)'
+              targetPath: '$(Pipeline.Workspace)/sourceExport'
+          - task: DownloadPipelineArtifact@2
+            displayName: Download the target export the list names
+            inputs:
+              buildType: 'specific'
+              project: '$(System.TeamProjectId)'
+              definition: '$(TARGET_EXPORT_ID)'
+              buildVersionToDownload: 'specific'
+              pipelineId: '$(TARGET_RUN)'
+              artifactName: '$(TARGET_ARTIFACT)'
+              targetPath: '$(Pipeline.Workspace)/targetExport'
 
-            # Keep both runs so the same list can be applied again later (a warning, not a failure, if this is not allowed).
-            - pwsh: |
-                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/New-ExportRetentionLease.ps1' `
-                    -SourceRun '$(SOURCE_RUN)' -TargetRun '$(TARGET_RUN)' -SourceDefinitionId '$(SOURCE_EXPORT_ID)' -TargetDefinitionId '$(TARGET_EXPORT_ID)'
-              displayName: Keep the two export runs
-              condition: eq('${{ parameters.mode }}', 'Apply')
-              env:
-                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+          - pwsh: |
+              & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Install-PipelineDependencies.ps1'
+            displayName: Install PowerShell modules
 
-            - pwsh: |
-                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Install-PipelineDependencies.ps1'
-              displayName: Install PowerShell modules
+          - task: AzurePowerShell@5
+            displayName: 'Test the approved items on __APPLY_TARGET__ (writes nothing)'
+            inputs:
+              azureSubscription: '__APPLY_CONNECTION__'
+              __AZ_POWERSHELL_VERSION__
+              pwsh: true
+              ScriptType: InlineScript
+              Inline: |
+                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineApprovedApply.ps1' `
+                    -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) `
+                    -TargetTenant '__APPLY_TARGET__' -SourceTenant '$(SOURCE_TENANT)' `
+                    -SourceExportPath '$(Pipeline.Workspace)/sourceExport' -TargetExportPath '$(Pipeline.Workspace)/targetExport' `
+                    -OutputPath '$(Build.ArtifactStagingDirectory)/plan' `
+                    -Mode 'Test' -IncludeRemovals '${{ parameters.includeRemovals }}' -MaxAgeDays ${{ parameters.maxAgeDays }} `
+                    -DefaultBranch '__APPLY_BRANCH__'
+            env:
+              PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
 
-            - task: AzurePowerShell@5
-              displayName: '${{ parameters.mode }} the approved items on __APPLY_TARGET__'
-              inputs:
-                azureSubscription: '__APPLY_CONNECTION__'
-                __AZ_POWERSHELL_VERSION__
-                pwsh: true
-                ScriptType: InlineScript
-                Inline: |
-                  & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineApprovedApply.ps1' `
-                      -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) `
-                      -TargetTenant '__APPLY_TARGET__' -SourceTenant '$(SOURCE_TENANT)' `
-                      -SourceExportPath '$(Pipeline.Workspace)/sourceExport' -TargetExportPath '$(Pipeline.Workspace)/targetExport' `
-                      -OutputPath '$(Build.ArtifactStagingDirectory)/apply' `
-                      -Mode '${{ parameters.mode }}' -IncludeRemovals '${{ parameters.includeRemovals }}' -MaxAgeDays ${{ parameters.maxAgeDays }} `
-                      -DefaultBranch '__APPLY_BRANCH__'
-              env:
-                PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
+          # plan.md / plan.json (what Apply will do) and result.json of the preview, also when the step failed.
+          - publish: $(Build.ArtifactStagingDirectory)/plan
+            artifact: ApprovedPlan
+            displayName: Publish the plan
+            condition: succeededOrFailed()
 
-            # What happened to every approved item (result.json), also when the step failed.
-            - publish: $(Build.ArtifactStagingDirectory)/apply
-              artifact: ApprovedApplyReport
-              displayName: Publish the result
-              condition: succeededOrFailed()
+          - pwsh: |
+              & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Disconnect-PipelineTenant.ps1' -Slug '__APPLY_TARGET_SLUG__' -Role Writer
+            displayName: Remove the certificate from the agent (always runs)
+            condition: always()
 
-            - pwsh: |
-                & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Disconnect-PipelineTenant.ps1' -Slug '__APPLY_TARGET_SLUG__' -Role Writer
-              displayName: Remove the certificate from the agent (always runs)
-              condition: always()
+  # Stage 2: waits for the approval on the target's environment, then writes. Rejecting the approval ends the run with nothing applied.
+  - stage: Apply
+    displayName: Apply (after approval)
+    dependsOn: Test
+    condition: succeeded()
+    jobs:
+      - deployment: ApprovedApply
+        timeoutInMinutes: 720
+        # The pool (needs pwsh 7.6+ and local admin) and the environment are literals for this target.
+        pool:
+          __APPLY_POOL_SPEC__
+        environment:
+          name: '__APPLY_ENVIRONMENT__'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - pwsh: |
+                    & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Read-ApprovedList.ps1' `
+                        -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) -TargetTenant $env:PE_TARGET -DefaultBranch '__APPLY_BRANCH__'
+                  displayName: Check the approved list and find its export runs
+                  env:
+                    PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
+                    PE_TARGET: '__APPLY_TARGET__'
+
+                - pwsh: |
+                    & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-ExportPipelineIds.ps1' `
+                        -PreProdName '__EXPORT_PREPROD_PIPELINE__' -DevName '__EXPORT_DEV_PIPELINE__' __PROD_LOOKUP_ARGS__ `
+                        -Require "$env:PE_SOURCE,$env:PE_TARGET" -SourceTenant $env:PE_SOURCE -TargetTenant $env:PE_TARGET
+                  displayName: Find the export pipelines
+                  env:
+                    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                    PE_SOURCE: $(SOURCE_TENANT)
+                    PE_TARGET: $(TARGET_TENANT)
+
+                - task: DownloadPipelineArtifact@2
+                  displayName: Download the source export the list names
+                  inputs:
+                    buildType: 'specific'
+                    project: '$(System.TeamProjectId)'
+                    definition: '$(SOURCE_EXPORT_ID)'
+                    buildVersionToDownload: 'specific'
+                    pipelineId: '$(SOURCE_RUN)'
+                    artifactName: '$(SOURCE_ARTIFACT)'
+                    targetPath: '$(Pipeline.Workspace)/sourceExport'
+                - task: DownloadPipelineArtifact@2
+                  displayName: Download the target export the list names
+                  inputs:
+                    buildType: 'specific'
+                    project: '$(System.TeamProjectId)'
+                    definition: '$(TARGET_EXPORT_ID)'
+                    buildVersionToDownload: 'specific'
+                    pipelineId: '$(TARGET_RUN)'
+                    artifactName: '$(TARGET_ARTIFACT)'
+                    targetPath: '$(Pipeline.Workspace)/targetExport'
+
+                # The plan the approver saw in the Test stage of this run.
+                - download: current
+                  artifact: ApprovedPlan
+                  displayName: Download the plan that was approved
+
+                # Keep both runs so the same list can be applied again later (a warning, not a failure, if this is not allowed).
+                - pwsh: |
+                    & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/New-ExportRetentionLease.ps1' `
+                        -SourceRun '$(SOURCE_RUN)' -TargetRun '$(TARGET_RUN)' -SourceDefinitionId '$(SOURCE_EXPORT_ID)' -TargetDefinitionId '$(TARGET_EXPORT_ID)'
+                  displayName: Keep the two export runs
+                  env:
+                    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+                - pwsh: |
+                    & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Install-PipelineDependencies.ps1'
+                  displayName: Install PowerShell modules
+
+                - task: AzurePowerShell@5
+                  displayName: 'Apply the approved items on __APPLY_TARGET__'
+                  inputs:
+                    azureSubscription: '__APPLY_CONNECTION__'
+                    __AZ_POWERSHELL_VERSION__
+                    pwsh: true
+                    ScriptType: InlineScript
+                    Inline: |
+                      & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineApprovedApply.ps1' `
+                          -ListPath (Join-Path '$(Build.SourcesDirectory)/__REPO_FOLDER__' $env:PE_APPROVAL_FILE) `
+                          -TargetTenant '__APPLY_TARGET__' -SourceTenant '$(SOURCE_TENANT)' `
+                          -SourceExportPath '$(Pipeline.Workspace)/sourceExport' -TargetExportPath '$(Pipeline.Workspace)/targetExport' `
+                          -OutputPath '$(Build.ArtifactStagingDirectory)/apply' `
+                          -Mode 'Apply' -ReviewedPath '$(Pipeline.Workspace)/ApprovedPlan' `
+                          -IncludeRemovals '${{ parameters.includeRemovals }}' -MaxAgeDays ${{ parameters.maxAgeDays }} `
+                          -DefaultBranch '__APPLY_BRANCH__'
+                  env:
+                    PE_APPROVAL_FILE: ${{ parameters.approvalFile }}
+
+                # What happened to every approved item (result.json), also when the step failed.
+                - publish: $(Build.ArtifactStagingDirectory)/apply
+                  artifact: ApprovedApplyReport
+                  displayName: Publish the result
+                  condition: succeededOrFailed()
+
+                - pwsh: |
+                    & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Disconnect-PipelineTenant.ps1' -Slug '__APPLY_TARGET_SLUG__' -Role Writer
+                  displayName: Remove the certificate from the agent (always runs)
+                  condition: always()

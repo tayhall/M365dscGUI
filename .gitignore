@@ -22,3 +22,6 @@ Microsoft365DSC/
 pipelines/pipeline.settings.psd1
 # Generated pipeline YAML (from the .yaml.template files). In the ADO repo DELETE the next line: there the generated YAML is committed.
 pipelines/*.yaml
+
+# Tenant identifiers (tenant domain, Key Vault, app ids) of the pipelines: kept per environment, never in git. The ADO repo holds its own copies.
+pipelines/config/*.psd1

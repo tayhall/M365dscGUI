@@ -42,7 +42,7 @@ jobs:
     timeoutInMinutes: 720
     # The pool is chosen from the tenant (needs pwsh 7.6+ and local admin): a pipeline variable set from the settings when the YAML is compiled, so it is not something a person queuing the run can change.
     pool:
-      name: ${{ variables.poolName }}
+      __POOL_REF__
     steps:
       - checkout: self
 

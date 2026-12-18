@@ -12,8 +12,8 @@ parameters:
     values:
       __WORKLOAD_CHOICES__
 
-pool:
-  name: '__PROD_POOL__'   # needs pwsh 7.6+ and local admin
+pool:  # needs pwsh 7.6+ and local admin
+  __PROD_POOL_SPEC__
 
 jobs:
   - job: ExportProd

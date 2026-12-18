@@ -11,8 +11,8 @@ parameters:
     displayName: Microsoft365DSC version to pin, for example 2.26.1104.1
     type: string
 
-pool:
-  name: '__POOL__'   # needs pwsh 7.6+ and git
+pool:  # needs pwsh 7.6+ and git
+  __POOL_SPEC__
 
 jobs:
   - job: BumpPins

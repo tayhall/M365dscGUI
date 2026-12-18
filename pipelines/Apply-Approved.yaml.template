@@ -39,7 +39,7 @@ jobs:
     timeoutInMinutes: 720
     # The pool (needs pwsh 7.6+ and local admin) and the environment are literals for this target.
     pool:
-      name: '__APPLY_POOL__'
+      __APPLY_POOL_SPEC__
     environment:
       name: '__APPLY_ENVIRONMENT__'
     strategy:

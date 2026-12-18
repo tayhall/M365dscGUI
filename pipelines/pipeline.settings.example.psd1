@@ -6,6 +6,8 @@
 @{
     # Required
     Pool                     = 'CHANGE-ME agent pool'              # Windows, pwsh 7.6+, local admin
+    # Or, instead of Pool: a Microsoft-hosted image (no agent of your own). Remove the Pool line and use  VmImage = 'windows-latest'.
+    # Hosted agents limit a job's time (60 minutes on the free tier of a private project, 6 hours with paid parallel jobs) and may carry an older pwsh than 7.6.
     # Optional: a pool of its own for PreProd and for Prod (left out, Pool is used): PreProdPool = 'name', ProdPool = 'name'
     # One service connection per tenant, each able to read the secrets in that tenant's Key Vault.
     DevServiceConnection     = 'CHANGE-ME dev service connection'      # Export Dev, Compare (Dev's certificate thumbprint) and Apply

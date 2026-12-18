@@ -84,6 +84,15 @@ $settings = $kept
 $azVersion = if ($settings.ContainsKey('AzurePowerShellVersion')) { [string]$settings['AzurePowerShellVersion'] } else { '' }
 if ($azVersion -and $azVersion -cnotmatch '\A\d{1,3}\.\d{1,3}\.\d{1,3}\z') { throw "AzurePowerShellVersion must be an Az version such as 15.2.0 (the number of the Az module set, not Az.Accounts), or left out for the newest on the agent." }
 $settings.Remove('AzurePowerShellVersion')
+# Optional, not a token: a Microsoft-hosted image (for example windows-latest). When set, every pipeline uses `pool: vmImage:` and Pool / PreProdPool / ProdPool are not needed.
+$vmImage = if ($settings.ContainsKey('VmImage')) { [string]$settings['VmImage'] } else { '' }
+if ($vmImage -and $vmImage -cnotmatch '\A[A-Za-z0-9._-]{1,60}\z') { throw "VmImage must be a hosted image name such as windows-latest or windows-2022." }
+$settings.Remove('VmImage')
+if ($vmImage)
+{
+    foreach ($poolSetting in 'Pool', 'PreProdPool', 'ProdPool') { if ($settings.ContainsKey($poolSetting)) { throw "$poolSetting and VmImage are both set: use VmImage (Microsoft-hosted) or the pool settings (your own agents), not both." } }
+    $settings['Pool'] = $vmImage
+}
 $unknown = @($settings.Keys | Where-Object { -not $tokens.Contains($_) })
 if ($unknown) { throw "Unknown setting(s): $($unknown -join ', '). Known: $($tokens.Keys -join ', ')." }
 
@@ -141,7 +150,14 @@ function Get-BranchOf ([string]$Setting) { if ($values[$Setting]) { $values[$Set
 $applyTargets = @([pscustomobject]@{ Name = 'Dev'; Branch = Get-BranchOf 'DevBranch'; Pool = $values['Pool']; Environment = $values['DevEnvironment']; Connection = $values['DevServiceConnection'] },
                   [pscustomobject]@{ Name = 'PreProd'; Branch = Get-BranchOf 'PreProdBranch'; Pool = $values['PreProdPool']; Environment = $values['PreProdEnvironment']; Connection = $values['PreProdServiceConnection'] })
 if ($prodEnabled) { $applyTargets += [pscustomobject]@{ Name = 'Prod'; Branch = Get-BranchOf 'ProdBranch'; Pool = $values['ProdPool']; Environment = $values['ProdEnvironment']; Connection = $values['ProdServiceConnection'] } }
+# The pool block lines: a named pool of your own agents, or a Microsoft-hosted image when VmImage is set.
+function Get-PoolSpec ([string]$Pool) { if ($vmImage) { "vmImage: '$vmImage'" } else { "name: '$Pool'" } }
 $expansions = [ordered]@{
+    '__POOL_SPEC__'                    = @(Get-PoolSpec $values['Pool'])
+    '__PREPROD_POOL_SPEC__'            = @(Get-PoolSpec $values['PreProdPool'])
+    '__PROD_POOL_SPEC__'               = @(Get-PoolSpec $values['ProdPool'])
+    # Compare and Tenant changes: the pool of the chosen tenant (the poolName variable), or the hosted image.
+    '__POOL_REF__'                     = @($(if ($vmImage) { "vmImage: '$vmImage'" } else { 'name: ${{ variables.poolName }}' }))
     # The tenants a picker offers; Prod only when it is set up. The service connection of a Prod target (an elseif between Dev and the default).
     '__TENANT_CHOICES__'               = @('- Dev', '- PreProd') + @($(if ($prodEnabled) { '- Prod' }))
     # The values of the workload picker of the export, Tenant-Changes and Compare pipelines: Full (the default workloads) and each workload by prefix.
@@ -170,7 +186,7 @@ foreach ($file in $sources)
         @($applyTargets | ForEach-Object {
                 [pscustomobject]@{
                     Name   = 'Apply-Approved-' + $_.Name + '.yaml'
-                    Tokens = @{ '__APPLY_TARGET_SLUG__' = $_.Name.ToLowerInvariant(); '__APPLY_TARGET__' = $_.Name; '__APPLY_BRANCH__' = $_.Branch; '__APPLY_POOL__' = $_.Pool; '__APPLY_ENVIRONMENT__' = $_.Environment; '__APPLY_CONNECTION__' = $_.Connection }
+                    Tokens = @{ '__APPLY_TARGET_SLUG__' = $_.Name.ToLowerInvariant(); '__APPLY_TARGET__' = $_.Name; '__APPLY_BRANCH__' = $_.Branch; '__APPLY_POOL_SPEC__' = (Get-PoolSpec $_.Pool); '__APPLY_ENVIRONMENT__' = $_.Environment; '__APPLY_CONNECTION__' = $_.Connection }
                 }
             })
     }
@@ -186,7 +202,7 @@ foreach ($file in $sources)
             $text = [regex]::Replace($text, "(?m)^([ 	]*)$token[ 	]*(?=\r?$)", { param ($m) ($lines | ForEach-Object { $m.Groups[1].Value + $_ }) -join $eol })
         }
         # The longer token first: __APPLY_TARGET__ is also the start of __APPLY_TARGET_SLUG__.
-        foreach ($token in @($output.Tokens.Keys | Sort-Object Length -Descending)) { $text = $text.Replace($token, [string]($output.Tokens[$token] -replace "'", "''")) }
+        foreach ($token in @($output.Tokens.Keys | Sort-Object Length -Descending)) { $text = $text.Replace($token, $(if ($token -like '*_SPEC__') { [string]$output.Tokens[$token] } else { [string]($output.Tokens[$token] -replace "'", "''") })) }
         foreach ($name in $tokens.Keys) { if ($values.ContainsKey($name)) { $text = $text.Replace($tokens[$name], $values[$name]) } }
         foreach ($token in $prodTokens.Keys) { $text = $text.Replace($token, $prodTokens[$token]) }
         $left = [regex]::Matches($text, '__[A-Z][A-Z_]*__') | ForEach-Object { $_.Value } | Sort-Object -Unique

@@ -20,8 +20,8 @@ parameters:
     values:
       __WORKLOAD_CHOICES__
 
-pool:
-  name: '__POOL__'   # needs pwsh 7.6+ and local admin
+pool:  # needs pwsh 7.6+ and local admin
+  __POOL_SPEC__
 
 jobs:
   - job: ExportDev

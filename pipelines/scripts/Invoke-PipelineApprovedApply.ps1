@@ -124,6 +124,10 @@ $outcomes = @(Get-Content -LiteralPath (Join-Path $buildPath 'outcomes.json') -R
 # What this run would change, one line per item ("Create AADGroup 'Finance'"). Used for the plan and for the check against the reviewed Test.
 $planLine = { param ($row) "$($row.Action) $($row.ResourceType) '$($row.Key)'" }
 $planOf = { param ($rows, [bool]$removals) @($rows | Where-Object { $_.Outcome -eq 'ToApply' -and ($removals -or $_.Action -ne 'Remove') } | ForEach-Object { & $planLine $_ } | Sort-Object) }
+if ($Mode -eq 'Apply' -and -not $ReviewedPath -and $env:PE_TEST_HOOKS -ne '1')
+{
+    throw 'Apply needs -ReviewedPath, the folder with the plan.json of the Test stage that was approved. Nothing was applied.'
+}
 if ($Mode -eq 'Apply' -and $ReviewedPath)
 {
     $reviewedFile = Join-Path $ReviewedPath 'plan.json'

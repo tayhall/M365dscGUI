@@ -226,6 +226,15 @@ Describe 'pipelines\scripts\Invoke-PipelineApprovedApply.ps1 plan and reviewed a
         @(Get-Log $w | Where-Object { $_ -like 'lcm Apply*' }).Count | Should -Be 0
     }
 
+    It 'refuses to apply when no reviewed plan is given, unless the test hooks are on' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{}
+        $env:PE_TEST_HOOKS = ''
+        try { { Invoke-ApprovedApply $w -Mode Apply } | Should -Throw }
+        finally { $env:PE_TEST_HOOKS = '1' }
+        @(Get-Log $w | Where-Object { $_ -like 'lcm Apply*' }).Count | Should -Be 0
+    }
+
     It 'refuses to apply when the reviewed plan is missing' {
         $w = New-World
         Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{}

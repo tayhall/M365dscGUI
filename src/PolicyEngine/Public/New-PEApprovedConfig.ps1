@@ -74,6 +74,12 @@ function New-PEApprovedConfig
         if (-not $findingsByKey.ContainsKey($id)) { $findingsByKey[$id] = [System.Collections.Generic.List[object]]::new() }
         $findingsByKey[$id].Add($finding)
     }
+    # A finding a noise rule suppressed is an expected difference between the tenants: an approved item for it is not applied.
+    $suppressedByKey = [System.Collections.Generic.Dictionary[string, string]]::new($comparer)
+    foreach ($finding in @($comparison.Findings | Where-Object { $_.State -eq 'Suppressed' -and -not [string]::IsNullOrEmpty([string]$_.Key) }))
+    {
+        $suppressedByKey["$($finding.ResourceType)|$($finding.Key)"] = "suppressed as an expected difference between the tenants ($($finding.RuleId): $($finding.Reason))"
+    }
     $inDev = [System.Collections.Generic.HashSet[string]]::new($comparer)
     foreach ($record in @($state.Records)) { [void]$inDev.Add("$($record.ResourceType)|$($record.Key)") }
     $managedTypes = [System.Collections.Generic.HashSet[string]]::new($comparer)
@@ -111,6 +117,10 @@ function New-PEApprovedConfig
             elseif ($row.Action -eq 'Update' -and $finding.Kind -eq 'Missing') { & $skip 'it no longer exists in Dev, so there is nothing to update; approve a Create instead' }
             elseif ($row.Action -eq 'Remove' -and $finding.Kind -eq 'Changed') { & $skip 'PreProd has it too, so it is not removed' }
             else { & $skip "the comparison now says $($finding.Kind): $($finding.Hint)" }
+        }
+        elseif ($suppressedByKey.ContainsKey($id))
+        {
+            & $skip $suppressedByKey[$id]
         }
         elseif ($notCompared.ContainsKey($row.ResourceType))
         {

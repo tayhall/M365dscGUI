@@ -82,17 +82,36 @@ function Get-PEDriftReportData
 
     # Pass 1: one entry per open finding; the cheap rules decide some of them, the rest wait for the engine.
     $entries = [System.Collections.Generic.List[object]]::new()
-    foreach ($finding in @($Comparison.Findings | Where-Object { $_.State -eq 'Open' }))
+    $recordCountOfType = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($record in @(@($Comparison.SourceState.Records) + @($Comparison.Check.State.Records)))
+    {
+        $recordType = [string]$record.ResourceType
+        $recordCountOfType[$recordType] = 1 + $(if ($recordCountOfType.ContainsKey($recordType)) { $recordCountOfType[$recordType] } else { 0 })
+    }
+    foreach ($finding in @($Comparison.Findings | Where-Object { $_.State -in 'Open', 'Suppressed' }))
     {
         $kind = [string]$finding.Kind
+        $suppressed = [string]$finding.State -eq 'Suppressed'
         $action = if ($actionFor.ContainsKey($kind)) { $actionFor[$kind] } else { $null }
         $key = [string]$finding.Key
         $reason = ''
         $ask = $false
 
-        if ($null -eq $action)
+        $cause = $null
+        if ($suppressed)
+        {
+            # Shown, never counted as drift, never approvable: the rule that matched says why (Data\NoiseRules.psd1).
+            $reason = "$($finding.RuleId): $($finding.Reason)"
+        }
+        elseif ($null -eq $action)
         {
             $reason = if (-not [string]::IsNullOrWhiteSpace([string]$finding.Hint)) { [string]$finding.Hint } else { $kind }
+            if ($kind -in 'Excluded', 'NotChecked', 'NotAvailable')
+            {
+                $count = 0
+                [void]$recordCountOfType.TryGetValue([string]$finding.ResourceType, [ref]$count)
+                $cause = Get-PEGapCause -Kind $kind -Hint $reason -RecordCount $count
+            }
         }
         elseif ([string]::IsNullOrEmpty($key))
         {
@@ -112,12 +131,12 @@ function Get-PEDriftReportData
         }
 
         $entries.Add([pscustomobject]@{ Finding = $finding; Kind = $kind; Action = $action; Key = $key; Ask = $ask; Approvable = $false; Reason = $reason
-                NotCompared = ($kind -in 'Excluded', 'NotChecked', 'NotAvailable') })
+                NotCompared = (-not $suppressed -and $kind -in 'Excluded', 'NotChecked', 'NotAvailable'); Suppressed = $suppressed; Cause = $cause })
     }
 
     if ($ReadOnlyReason)
     {
-        foreach ($entry in $entries) { $entry.Ask = $false; if (-not $entry.NotCompared) { $entry.Reason = ($ReadOnlyReason -split "`r?`n")[0] } }
+        foreach ($entry in $entries) { $entry.Ask = $false; if (-not $entry.NotCompared -and -not $entry.Suppressed) { $entry.Reason = ($ReadOnlyReason -split "`r?`n")[0] } }
     }
 
     # Pass 2: ask the engine per action, in groups (New-PERectifyPlanSafe splits a refused group until the refused finding is alone).
@@ -162,6 +181,10 @@ function Get-PEDriftReportData
             Workload     = [string]$entry.Finding.Workload
             Approvable   = $entry.Approvable
             NotCompared  = $entry.NotCompared
+            Suppressed   = $entry.Suppressed
+            RuleId       = $(if ($entry.Suppressed) { [string]$entry.Finding.RuleId } else { '' })
+            Cause        = $(if ($entry.Cause) { $entry.Cause.Id } else { '' })
+            CauseLabel   = $(if ($entry.Cause) { $entry.Cause.Label } else { '' })
             Reason       = $(if ($entry.Approvable) { '' } else { $entry.Reason })
             Differences  = $differences
             Props        = $props
@@ -220,7 +243,7 @@ function Get-PEDriftReportData
             })
     }
 
-    $drift = @($items | Where-Object { -not $_.NotCompared })
+    $drift = @($items | Where-Object { -not $_.NotCompared -and -not $_.Suppressed })
     $approvableItems = @($items | Where-Object Approvable)
     # Total counts resources: the identical ones plus one per drift item (an Ambiguous finding is one item for all the records behind it).
     $totals = [pscustomobject][ordered]@{
@@ -236,6 +259,7 @@ function Get-PEDriftReportData
         Remove        = @($approvableItems | Where-Object Action -EQ 'Remove').Count
         CannotApprove = @($drift | Where-Object { -not $_.Approvable }).Count
         NotCompared   = @($items | Where-Object NotCompared).Count
+        Suppressed    = @($items | Where-Object Suppressed).Count
     }
 
     # Record counts per type on both sides, for the totals (types that only have drift items are listed too).
@@ -256,6 +280,25 @@ function Get-PEDriftReportData
             [pscustomobject][ordered]@{ ResourceType = $type; Workload = $workload; Source = [int]$typeCounts[$type].Source; Target = [int]$typeCounts[$type].Target; Identical = [int]$typeCounts[$type].Identical; IdenticalBuiltIn = [int]$typeCounts[$type].IdenticalBuiltIn }
         }) | Sort-Object { $i = [array]::IndexOf($workloadOrder, $_.Workload); if ($i -lt 0) { 999 } else { $i } }, ResourceType
 
+    # Coverage: of the resource types seen in either export or named by a finding, how many were compared, and why the others were not.
+    $causeOfType = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $entries)
+    {
+        $type = [string]$entry.Finding.ResourceType
+        if ($entry.NotCompared -and $notComparedTypes.Contains($type) -and $entry.Cause -and -not $causeOfType.ContainsKey($type)) { $causeOfType[$type] = $entry.Cause.Label }
+    }
+    $byCause = [ordered]@{}
+    foreach ($label in 'Empty (unconfirmed)', 'Not licensed', 'Access denied', 'DSC or module error', 'Not read', 'By design')
+    {
+        $byCause[$label] = @($causeOfType.Values | Where-Object { $_ -eq $label }).Count
+    }
+    $coverage = [pscustomobject][ordered]@{
+        TypesSeen        = $typeCounts.Count
+        TypesNotCompared = $causeOfType.Count
+        TypesCompared    = ($typeCounts.Count - $causeOfType.Count)
+        ByCause          = [pscustomobject]$byCause
+    }
+
     $side = { param ($h) [pscustomobject][ordered]@{ Run = [string]$h.Run; ExportedAt = [string]$h.ExportedAt; Fingerprint = [string]$h.Fingerprint } }
     $reportId = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData(
             [System.Text.Encoding]::UTF8.GetBytes([string]$Source.Fingerprint + [string]$Target.Fingerprint))).ToLowerInvariant()
@@ -273,6 +316,7 @@ function Get-PEDriftReportData
             WorkloadOrder = $workloadOrder
         }
         Totals = $totals
+        Coverage = $coverage
         Types  = @($types)
         Items  = @($items | Sort-Object ResourceType, Key, Kind)
         Identical = @($identical | Sort-Object ResourceType, Key, Id)

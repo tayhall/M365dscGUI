@@ -1,6 +1,6 @@
 # Design: noise rules by pattern, and drift versus gaps
 
-Status: proposed 2026-12-18, not built. Evidence: compare run 89 (PreProd to Dev), exports of runs 87 and 88.
+Status: built 2026-12-18 (see "As built" at the end). Evidence: compare run 89 (PreProd to Dev), exports of runs 87 and 88.
 
 ## Problem
 
@@ -86,3 +86,25 @@ near-miss that must stay Drift (a service principal whose `AppId` has an app reg
 2. A `TargetOnly` service principal of a non-owned app is suppressed too (same rule, both sides). Recommended: yes.
 3. `Empty (unconfirmed)` counts as compared in the coverage line, or as not compared. Recommended: not compared, shown as its own category.
 4. Rules apply to every tenant pair, no per-tenant scope in the shipped file. Recommended: yes; exceptions go in the local file.
+
+## As built (2026-12-18)
+
+Run 89's exports, replayed through the built code: **16 Drift** (11 Missing, 5 Changed), **56 Suppressed**, 63 of 220 types not compared.
+(The design counted 53 suppressed; the replay used the complete workloads and found three more.)
+
+Differences from the design above:
+
+- **Generated role group names are suppressed, not paired.** Stripping the suffix to pair `TenantAdmins_610116055` with
+  `TenantAdmins_115858315` would also make their `Name` and `Identity` properties show as Changed, so pairing needs property rules
+  as well. Suppressing both sides is simple and safe, but the content of those built-in role groups is not compared across tenants.
+- **The local `noise/noise-rules.json` is not read.** The shipped patterns cover everything in run 89. It can be added later if an
+  exception appears; the old file in the ADO repo is still read only by Tenant changes.
+- **Same-tenant comparisons are not touched.** Rules apply only when the blueprint and the target are different tenants. A new
+  enterprise application in one tenant between two of its own exports is a real change (Tenant changes).
+- **Where it lives:** `Data/NoiseRules.psd1`, `Private/NoiseRules.ps1` (`Set-PENoiseState`, called at the end of `Compare-PEState` for a
+  cross-tenant comparison; `-NoNoiseRules` switches it off), `Private/GapCause.ps1` (`Get-PEGapCause`), `Get-PEDriftReportData`
+  (`Suppressed`, `RuleId`, `Cause`, `CauseLabel` per item, `Totals.Suppressed`, `Coverage`). The report has a Suppressed chip and card, the
+  cause shown as the badge of a not-compared type, and a coverage line on the Overview.
+- **An approved item for a suppressed finding** is skipped by the apply build, with the rule in the reason; nothing is written.
+- Service principals are judged by DSC's `AppId` property, which DSC writes as the display name of the application, so an app
+  registration counts as owned when its `DisplayName` or `AppId` equals it.

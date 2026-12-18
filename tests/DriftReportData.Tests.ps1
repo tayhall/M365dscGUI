@@ -251,6 +251,48 @@ Describe 'Get-PEDriftReportData' {
             $d.Totals.CannotApprove | Should -Be 0
         }
 
+        It 'gives every not-compared type a cause and counts the types by cause in the coverage' {
+            $cmp = Get-Comparison
+            $make = { param ($type, $hint, $kind = 'NotChecked') [pscustomobject]@{ Kind = $kind; ResourceType = $type; Key = $null; Workload = 'W'; State = 'Open'; Hint = $hint; Differences = @() } }
+            $extra = @(
+                (& $make 'TypeEmpty' 'Not checked in the blueprint: export log incomplete (no completion mark before the next component started)')
+                (& $make 'TypeLicence' 'Not checked in the blueprint: Access denied: Insufficient license to complete this operation')
+                (& $make 'TypeDenied' 'Not checked in the blueprint: Forbidden: Authentication failed with status code 403')
+                (& $make 'TypeBroken' 'Not checked in the blueprint: The term ''Get-X'' is not recognized as a name of a cmdlet')
+                (& $make 'TypeMailbox' 'left out on purpose' 'Excluded'))
+            $withData = [pscustomobject]@{ Findings = @($cmp.Findings + $extra); Check = $cmp.Check; Blueprint = $cmp.Blueprint; DataRoot = $cmp.DataRoot; SourceState = $cmp.SourceState }
+            $d = Get-Data $withData
+            ($d.Items | Where-Object ResourceType -eq 'TypeEmpty').Cause | Should -Be 'Empty'
+            ($d.Items | Where-Object ResourceType -eq 'TypeLicence').Cause | Should -Be 'NotLicensed'
+            ($d.Items | Where-Object ResourceType -eq 'TypeDenied').Cause | Should -Be 'AccessDenied'
+            ($d.Items | Where-Object ResourceType -eq 'TypeBroken').Cause | Should -Be 'DscError'
+            ($d.Items | Where-Object ResourceType -eq 'TypeMailbox').Cause | Should -Be 'ByDesign'
+            ($d.Items | Where-Object ResourceType -eq 'TypeEmpty').CauseLabel | Should -Be 'Empty (unconfirmed)'
+            $d.Coverage.TypesNotCompared | Should -Be 5
+            $d.Coverage.TypesCompared | Should -Be ($d.Coverage.TypesSeen - 5)
+            $d.Coverage.ByCause.'Empty (unconfirmed)' | Should -Be 1
+            $d.Coverage.ByCause.'Not licensed' | Should -Be 1
+            $d.Coverage.ByCause.'By design' | Should -Be 1
+        }
+
+        It 'lists a suppressed finding apart from drift: not counted, not approvable, with its rule' {
+            $cmp = Get-Comparison
+            $first = $cmp.Findings | Where-Object { $_.Kind -eq 'Missing' } | Select-Object -First 1
+            $first.State = 'Suppressed'
+            $first | Add-Member -NotePropertyName RuleId -NotePropertyValue 'test-rule' -Force
+            $first | Add-Member -NotePropertyName Reason -NotePropertyValue 'a tenant-specific object' -Force
+            $d = Get-Data $cmp
+            $item = $d.Items | Where-Object Suppressed
+            @($item).Count | Should -Be 1
+            $item.RuleId | Should -Be 'test-rule'
+            $item.Approvable | Should -BeFalse
+            $item.Reason | Should -Be 'test-rule: a tenant-specific object'
+            $d.Totals.Suppressed | Should -Be 1
+            $d.Totals.Missing | Should -Be 0
+            $d.Totals.Create | Should -Be 0
+            $d.Totals.CannotApprove | Should -Be 0
+        }
+
         It 'keeps Ambiguous and PossibleRename as drift that cannot be approved' {
             $d = Get-Data (Get-WithKinds 'Ambiguous', 'PossibleRename')
             @($d.Items | Where-Object NotCompared).Count | Should -Be 0

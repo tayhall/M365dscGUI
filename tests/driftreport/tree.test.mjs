@@ -51,7 +51,7 @@ test('the tree lists workloads in the engine order, with totals from the types',
   assert.equal(entra.target, 148);
   assert.deepEqual(entra.types.map((t) => t.ResourceType), ['AADGroup', 'AADUser']);
   assert.equal(entra.identical, 20 + 48);
-  assert.deepEqual(entra.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 1, Drift: 5, Identical: 68, IdenticalBuiltIn: 0 });
+  assert.deepEqual(entra.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 1, Suppressed: 0, Drift: 5, Identical: 68, IdenticalBuiltIn: 0 });
 });
 
 test('a type carries its own totals and only drift items; not-compared items are kept apart', () => {
@@ -59,7 +59,7 @@ test('a type carries its own totals and only drift items; not-compared items are
   assert.equal(group.source, 100);
   assert.equal(group.target, 98);
   assert.equal(group.items.length, 5);
-  assert.deepEqual(group.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 0, Drift: 5, Identical: 20, IdenticalBuiltIn: 0 });
+  assert.deepEqual(group.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 0, Suppressed: 0, Drift: 5, Identical: 20, IdenticalBuiltIn: 0 });
   const user = R.workloadTree(data)[0].types[1];
   assert.equal(user.items.length, 0);
   assert.equal(user.notCompared.length, 1);
@@ -154,4 +154,15 @@ test('identical resources are counted in two groups: yours and built-in', () => 
   assert.deepEqual(setting.builtInItems, []);
   assert.equal(R.identicalItem(d, { ResourceType: 'AADRoleSetting', Key: 'x', BuiltIn: true }).BuiltIn, true);
   assert.equal(R.identicalItem(d, { ResourceType: 'AADGroup', Key: 'y' }).BuiltIn, false);
+});
+
+test('a suppressed item is kept apart from drift and from the gaps, and counted on its own', () => {
+  const withSuppressed = { ...data, Items: [...data.Items, item('Create', 'Missing', 'AADGroup', 'Viva Engage', { Suppressed: true, Approvable: false, RuleId: 'viva-engage-groups', Reason: 'viva-engage-groups: expected' })] };
+  const group = R.workloadTree(withSuppressed)[0].types[0];
+  assert.equal(group.items.length, 5);
+  assert.equal(group.suppressed.length, 1);
+  assert.equal(group.counts.Suppressed, 1);
+  assert.equal(group.counts.Drift, 5);
+  assert.equal(group.counts.Create, 2);
+  assert.equal(R.workloadTree(withSuppressed)[0].counts.Suppressed, 1);
 });

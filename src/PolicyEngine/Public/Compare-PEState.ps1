@@ -38,6 +38,9 @@ function Compare-PEState
       compared, so a blueprint stored before the entry was added does not report the ignored member as Changed. (New
       records already lose it in ConvertTo-PENormalizedRecord.) A conditional path uses each STATE's own
       Meta.ExportedAt; on a side whose state has no ExportedAt the conditional paths are not applied.
+    - Cross-tenant only: Open Missing, Changed and TargetOnly findings that match a noise rule (Data\NoiseRules.psd1: other publishers'
+      enterprise apps, generated role group names, the policy tooling, Entra Connect, the tenant's onmicrosoft.com domains, Viva Engage
+      groups) get State 'Suppressed' with RuleId and Reason. -NoNoiseRules switches this off.
     - Tenant-bound properties (Data\IgnoredProperties.psd1, TenantBound: ids generated per tenant, values naming the
       tenant's own objects) are left out of a matched pair when the target is a different tenant from the blueprint's
       (-CrossTenant Auto: both Meta.TenantId values known and different), so a dev tenant checked against a production
@@ -74,7 +77,10 @@ function Compare-PEState
 
         # Compare only what the blueprint states (a standard): target records and properties it does not name are left out
         # (Select-PESubsetTarget), so nothing is TargetOnly and a property only the target has is not a difference.
-        [switch]$Subset
+        [switch]$Subset,
+
+        # Do not mark the matches of Data\NoiseRules.psd1 as Suppressed in a cross-tenant comparison.
+        [switch]$NoNoiseRules
     )
 
     if ($Subset)
@@ -538,6 +544,13 @@ function Compare-PEState
             $finding.State = 'Unmanaged'
         }
         $result.Add($finding)
+    }
+
+    # 6. Noise rules (Data\NoiseRules.psd1): differences between two tenants that are not drift. Only for a cross-tenant comparison; against the
+    # tenant the blueprint came from, an enterprise app that appeared is a real change.
+    if ($isCrossTenant -and -not $NoNoiseRules)
+    {
+        $null = Set-PENoiseState -Findings @($result) -Blueprint $Blueprint -Target $Target
     }
 
     $result | Sort-Object -Property ResourceType, Key, Kind

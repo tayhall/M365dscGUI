@@ -235,7 +235,7 @@ try
                     $passLog.Add("$($config.Name): pass $pass, $(@($entry.InDesiredState).Count) in the desired state, $left left$(if ($entry.Error) { ', error' })")
                     if ($left -eq 0 -and -not $entry.Error) { break }
                     # The same resources failing for the same reasons as the pass before: another pass will not help.
-                    $signature = (@($entry.NotInDesiredState | ForEach-Object { "$($_.ResourceId)|$($_.Error)" } | Sort-Object) + [string]$entry.Error) -join "`n"
+                    $signature = (@($entry.NotInDesiredState | ForEach-Object { '{0}|{1}' -f $_.ResourceId, $_.Error } | Sort-Object) + [string]$entry.Error) -join "`n"
                     if ($signature -eq $previous) { "No change since the last pass: not trying $($config.Name) again."; break }
                     $previous = $signature
                 }

@@ -127,7 +127,7 @@ else
 {
     Write-Host 'The export run ids are not numeric, so drift-report.html was not built (it needs them to pin the exports).'
 }
-Write-Host "##vso[task.logissue type=warning]Drift: $($summary.OpenFindings) open ($($summary.ByKind)); $($summary.Manual) item(s) need manual action."
+Write-Host "##vso[task.logissue type=warning]Drift: $($summary.DriftOpen) open, $($summary.Suppressed) suppressed as expected differences, $($summary.NotCompared) type(s) not compared (gaps); $($summary.Manual) item(s) need manual action."
 if (@($summary.Problems | Where-Object { $_ }).Count -gt 0) { $issues = $true }
 if ($issues)
 {

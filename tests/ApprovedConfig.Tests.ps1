@@ -53,6 +53,19 @@ Describe 'New-PEApprovedConfig outcomes that need no generation' {
         $r.Items[0].Reason | Should -BeLike '*no longer exists*'
     }
 
+    It 'skips an item a noise rule suppressed (an expected difference between the tenants), and says which rule' {
+        $viva = 'Group for Answers in Viva Engage 1'
+        $source = New-ExportCopy 'entra.ps1'
+        $file = Join-Path $source 'export.ps1'
+        Set-Content -LiteralPath $file -Value ((Get-Content -LiteralPath $file -Raw) -replace 'Finance', $viva) -Encoding utf8
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-ac-root-' + [guid]::NewGuid().ToString('N'))
+        $r = New-PEApprovedConfig -List (New-List @((Item Create $viva))) -SourceExportPath $source -TargetExportPath (New-ExportCopy 'entra-drift.ps1') `
+            -TargetTenantDomain 'contoso-dev.onmicrosoft.com' -SourceTenantDomain 'contoso-pre.onmicrosoft.com' -DataRoot $root -CompleteWorkload 'AAD' -WarningAction SilentlyContinue
+        $r.Items[0].Outcome | Should -Be 'Skipped'
+        $r.Items[0].Reason | Should -BeLike '*viva-engage-groups*'
+        @($r.Configs).Count | Should -Be 0
+    }
+
     It 'skips an item the comparison cannot match to one object' {
         $r = Get-Approved @((Item Create 'Nobody'))
         $r.Items[0].Outcome | Should -Be 'Skipped'

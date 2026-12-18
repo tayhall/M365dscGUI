@@ -211,6 +211,9 @@ else
 $summary = [ordered]@{
     MofLayout     = $MofLayout
     OpenFindings  = @($findings | Where-Object { $_.State -eq 'Open' }).Count
+    Suppressed    = @($findings | Where-Object { $_.State -eq 'Suppressed' }).Count
+    DriftOpen     = @($findings | Where-Object { $_.State -eq 'Open' -and $_.Kind -in 'Missing', 'Changed', 'TargetOnly' }).Count
+    NotCompared   = @($findings | Where-Object { $_.State -eq 'Open' -and $_.Kind -in 'Excluded', 'NotChecked', 'NotAvailable' }).Count
     ByKind        = @($findings | Where-Object { $_.State -eq 'Open' } | Group-Object Kind | ForEach-Object { '{0}={1}' -f $_.Name, $_.Count }) -join ', '
     Manual        = @($full.Config.Manual).Count
     SourceRecords = @($sourceState.Records).Count

@@ -29,7 +29,7 @@ Describe 'tools\New-PEDriftReport.ps1' {
         $r = Invoke-Tool
         $html = Join-Path $r.Out 'drift-report.html'
         Test-Path $html | Should -BeTrue
-        ($r.Messages -join "`n") | Should -Match 'Drift report: 3 items, 3 approvable'
+        ($r.Messages -join "`n") | Should -Match 'Drift report: 3 drift items, 3 approvable'
     }
 
     It 'embeds the same three actionable items the comparison tool finds, with the run ids and fingerprints' {
@@ -47,7 +47,7 @@ Describe 'tools\New-PEDriftReport.ps1' {
 
     It '-ReadOnlyReason produces a page with 0 approvable items' {
         $r = Invoke-Tool -ReadOnlyReason 'Read-only comparison: test.'
-        ($r.Messages -join "`n") | Should -Match 'Drift report: 3 items, 0 approvable'
+        ($r.Messages -join "`n") | Should -Match 'Drift report: 3 drift items, 0 approvable'
     }
 
     It 'leaves no work folder behind' {

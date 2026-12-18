@@ -90,7 +90,8 @@ try
     New-PEDriftReportHtml -Data $data -Path $report -Title "Drift report: $SourceLabel to $TargetLabel" | Out-Null
     Write-Step 'Drift report: done.'
     $approvable = @($data.Items | Where-Object Approvable).Count
-    "Drift report: $(@($data.Items).Count) items, $approvable approvable ($report)"
+    $coverage = $data.Coverage
+    "Drift report: $(@($data.Items | Where-Object { -not $_.Suppressed -and -not $_.NotCompared }).Count) drift items, $approvable approvable; $($data.Totals.Suppressed) suppressed as expected differences; $($coverage.TypesNotCompared) of $($coverage.TypesSeen) types not compared ($report)"
 }
 finally
 {

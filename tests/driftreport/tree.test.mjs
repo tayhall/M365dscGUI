@@ -51,7 +51,7 @@ test('the tree lists workloads in the engine order, with totals from the types',
   assert.equal(entra.target, 148);
   assert.deepEqual(entra.types.map((t) => t.ResourceType), ['AADGroup', 'AADUser']);
   assert.equal(entra.identical, 20 + 48);
-  assert.deepEqual(entra.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 1, Drift: 5, Identical: 68 });
+  assert.deepEqual(entra.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 1, Drift: 5, Identical: 68, IdenticalBuiltIn: 0 });
 });
 
 test('a type carries its own totals and only drift items; not-compared items are kept apart', () => {
@@ -59,7 +59,7 @@ test('a type carries its own totals and only drift items; not-compared items are
   assert.equal(group.source, 100);
   assert.equal(group.target, 98);
   assert.equal(group.items.length, 5);
-  assert.deepEqual(group.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 0, Drift: 5, Identical: 20 });
+  assert.deepEqual(group.counts, { Create: 2, Update: 1, Remove: 1, Other: 1, Cannot: 1, NotCompared: 0, Drift: 5, Identical: 20, IdenticalBuiltIn: 0 });
   const user = R.workloadTree(data)[0].types[1];
   assert.equal(user.items.length, 0);
   assert.equal(user.notCompared.length, 1);
@@ -132,4 +132,26 @@ test('properties are ordered: different first, same last, names A to Z inside a 
   ];
   assert.deepEqual(R.orderProps(props).map((p) => p.Property), ['Alpha2', 'beta', 'Eps', 'Delta', 'Gamma', 'Only', 'Alpha', 'Zeta']);
   assert.equal(props[0].Property, 'Zeta', 'the input is not changed');
+});
+
+test('identical resources are counted in two groups: yours and built-in', () => {
+  const d = {
+    Meta: { WorkloadOrder: ['Entra ID'] },
+    Totals: {},
+    Types: [
+      { ResourceType: 'AADGroup', Workload: 'Entra ID', Source: 3, Target: 3, Identical: 3, IdenticalBuiltIn: 0 },
+      { ResourceType: 'AADRoleSetting', Workload: 'Entra ID', Source: 5, Target: 5, Identical: 0, IdenticalBuiltIn: 5 },
+    ],
+    Items: [],
+  };
+  const tree = R.workloadTree(d);
+  const w = tree[0];
+  assert.equal(w.counts.Identical, 3);
+  assert.equal(w.counts.IdenticalBuiltIn, 5);
+  const setting = w.types.find((t) => t.ResourceType === 'AADRoleSetting');
+  assert.equal(setting.counts.Identical, 0);
+  assert.equal(setting.counts.IdenticalBuiltIn, 5);
+  assert.deepEqual(setting.builtInItems, []);
+  assert.equal(R.identicalItem(d, { ResourceType: 'AADRoleSetting', Key: 'x', BuiltIn: true }).BuiltIn, true);
+  assert.equal(R.identicalItem(d, { ResourceType: 'AADGroup', Key: 'y' }).BuiltIn, false);
 });

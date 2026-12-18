@@ -37,6 +37,9 @@ function New-PEApprovedConfig
         [Parameter(Mandatory)]
         [string]$TargetTenantDomain,
 
+        # The domain of the source export's tenant (see Invoke-PEExportComparison): the approved apply must see the same drift as the drift report.
+        [string]$SourceTenantDomain = '',
+
         [Parameter(Mandatory)]
         [string]$DataRoot,
 
@@ -51,7 +54,7 @@ function New-PEApprovedConfig
                 [pscustomobject]@{ Kind = 'PropertyExcluded'; Tenant = 'target'; ResourceType = [string]$item.ResourceType; Key = [string]$item.Key; Property = [string]$property }
             }
         })
-    $comparison = Invoke-PEExportComparison -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -TargetTenantDomain $TargetTenantDomain `
+    $comparison = Invoke-PEExportComparison -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -TargetTenantDomain $TargetTenantDomain -SourceTenantDomain $SourceTenantDomain `
         -DataRoot $DataRoot -CompleteWorkload $CompleteWorkload -Decision $decisions -WarningAction SilentlyContinue
     $state = $comparison.Check.State
     $blueprint = $comparison.Blueprint

@@ -16,7 +16,7 @@ function Get-PEDriftReportData
       Props         every property of the record(s) behind the finding, for the single-resource view: @{ Property; Source; Target; State }
                     with display strings ($null where that side has no such property) and State different | excluded | same | ignored |
                     only-source | only-target ('ignored': both sides have it, the values look different, the engine does not compare it)
-    Types is the record count of each resource type on both sides and how many of its resources are identical (@{ ResourceType; Workload; Source; Target; Identical }) for the totals, and
+    Types is the record count of each resource type on both sides and how many of its resources are identical (@{ ResourceType; Workload; Source; Target; Identical; IdenticalBuiltIn }: Identical are yours, IdenticalBuiltIn the ones every tenant has, see Data\DriftReportGroups.psd1) for the totals, and
     Meta.WorkloadOrder the engine's workload order.
     Identical lists the resources that match (@{ Id; ResourceType; Key; Workload; Props }, the same Props as an item): the compared PreProd records with no
     open finding. Totals counts resources: Matching = Identical, Missing / Different / OnlyTarget / Other (an Ambiguous or PossibleRename item) are the drift
@@ -196,6 +196,7 @@ function Get-PEDriftReportData
     $noNames = [System.Collections.Generic.HashSet[string]]::new()
     $seenKeys = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal)
     $identical = [System.Collections.Generic.List[object]]::new()
+    $builtInTypes = @((Import-PowerShellDataFile -Path (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'Data') 'DriftReportGroups.psd1')).BuiltInTypes)
     foreach ($record in @((Select-PEComparedRecord -Records $blueprint.Records -Excluded $excludedMap).Kept))
     {
         $type = [string]$record.ResourceType
@@ -214,6 +215,7 @@ function Get-PEDriftReportData
                 ResourceType = $type
                 Key          = $key
                 Workload     = (Get-PERecordWorkload -Record $record)
+                BuiltIn      = (Test-PEReportBuiltIn -ResourceType $type -Record $record -BuiltInType $builtInTypes)
                 Props        = @(Get-PEReportPropertyRow -SourceRecord $record -TargetRecord $partner -Different $noNames -Excluded $noNames -Display $display)
             })
     }
@@ -224,6 +226,7 @@ function Get-PEDriftReportData
     $totals = [pscustomobject][ordered]@{
         Total         = ($identical.Count + $drift.Count)
         Matching      = $identical.Count
+        MatchingBuiltIn = @($identical | Where-Object BuiltIn).Count
         Missing       = @($drift | Where-Object Kind -EQ 'Missing').Count
         Different     = @($drift | Where-Object Kind -EQ 'Changed').Count
         OnlyTarget    = @($drift | Where-Object Kind -EQ 'TargetOnly').Count
@@ -239,18 +242,18 @@ function Get-PEDriftReportData
     $typeCounts = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $countType = {
         param ([string]$type, [string]$side)
-        if (-not $typeCounts.ContainsKey($type)) { $typeCounts[$type] = @{ Source = 0; Target = 0; Identical = 0 } }
+        if (-not $typeCounts.ContainsKey($type)) { $typeCounts[$type] = @{ Source = 0; Target = 0; Identical = 0; IdenticalBuiltIn = 0 } }
         if ($side) { $typeCounts[$type][$side]++ }
     }
     foreach ($record in @($Comparison.SourceState.Records)) { & $countType ([string]$record.ResourceType) 'Source' }
     foreach ($record in @($Comparison.Check.State.Records)) { & $countType ([string]$record.ResourceType) 'Target' }
     foreach ($item in $items) { & $countType $item.ResourceType '' }
-    foreach ($item in $identical) { & $countType $item.ResourceType 'Identical' }
+    foreach ($item in $identical) { & $countType $item.ResourceType $(if ($item.BuiltIn) { 'IdenticalBuiltIn' } else { 'Identical' }) }
     $workloadOrder = @(@(Get-PEWorkloadDefinition | ForEach-Object { [string]$_.Name }) + 'Other' | Select-Object -Unique)
     $types = @(foreach ($type in $typeCounts.Keys)
         {
             $workload = Get-PEWorkload -ResourceType $type
-            [pscustomobject][ordered]@{ ResourceType = $type; Workload = $workload; Source = [int]$typeCounts[$type].Source; Target = [int]$typeCounts[$type].Target; Identical = [int]$typeCounts[$type].Identical }
+            [pscustomobject][ordered]@{ ResourceType = $type; Workload = $workload; Source = [int]$typeCounts[$type].Source; Target = [int]$typeCounts[$type].Target; Identical = [int]$typeCounts[$type].Identical; IdenticalBuiltIn = [int]$typeCounts[$type].IdenticalBuiltIn }
         }) | Sort-Object { $i = [array]::IndexOf($workloadOrder, $_.Workload); if ($i -lt 0) { 999 } else { $i } }, ResourceType
 
     $side = { param ($h) [pscustomobject][ordered]@{ Run = [string]$h.Run; ExportedAt = [string]$h.ExportedAt; Fingerprint = [string]$h.Fingerprint } }

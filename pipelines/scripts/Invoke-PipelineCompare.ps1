@@ -71,14 +71,15 @@ if (-not $PSBoundParameters.ContainsKey('CompleteWorkloads'))
 # Any pair of tenants: the target is whichever tenant is chosen as To, brought in line with From. Only its domain is needed: the comparison
 # reads the two exports and signs in to nothing.
 $target = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain -ConfigPath $ConfigPath
-
+# The source is another tenant: the engine needs its domain to know that, so ids that belong to one tenant are not shown as differences.
+$source = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $SourceTenant -Require TenantDomain -ConfigPath $ConfigPath
 # A failure is put in the artifact (compare-error.txt) as well as the log, so the published DriftReport says why it is incomplete.
 New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
 try
 {
     & $CompareTool `
         -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-        -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -SplitByType -ConfigurationFolder Configurations
+        -TargetTenantDomain $target.TenantDomain -SourceTenantDomain $source.TenantDomain -CompleteWorkload $CompleteWorkloads -SplitByType -ConfigurationFolder Configurations
 }
         catch
 {
@@ -112,7 +113,7 @@ if ($PreProdRun -match '\A\d{1,12}\z' -and $DevRun -match '\A\d{1,12}\z')
     {
         & $ReportTool `
             -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-            -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -SourceRun $PreProdRun -TargetRun $DevRun `
+            -TargetTenantDomain $target.TenantDomain -SourceTenantDomain $source.TenantDomain -CompleteWorkload $CompleteWorkloads -SourceRun $PreProdRun -TargetRun $DevRun `
             -Tenant $TargetTenant.ToLowerInvariant() -SourceTenant $SourceTenant.ToLowerInvariant() -SourceLabel $SourceTenant -TargetLabel $TargetTenant
     }
     catch

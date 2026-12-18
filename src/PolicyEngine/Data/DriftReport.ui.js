@@ -29,8 +29,8 @@
   var ARROW_TO = String.fromCharCode(0x2192);
   var DOT = ' ' + String.fromCharCode(0xb7) + ' ';
   var STORE_KEY = 'pe-drift-report:' + data.Meta.ReportId;
-  var KIND_CHIPS = ['Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Identical'];
-  var KIND_TEXT = { Other: 'Other drift', Cannot: 'Cannot be approved', NotCompared: 'Not compared', Identical: 'Identical' };
+  var KIND_CHIPS = ['Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Identical', 'IdenticalBuiltIn'];
+  var KIND_TEXT = { Other: 'Other drift', Cannot: 'Cannot be approved', NotCompared: 'Not compared', Identical: 'Identical', IdenticalBuiltIn: 'Built-in identical' };
 
   // ---- state ---------------------------------------------------------------------------------------------------------------------
   var S = {
@@ -61,7 +61,7 @@
     entries.forEach(function (entry) {
       var item = R.identicalItem(data, entry);
       itemById[item.Id] = item;
-      if (typeNodes[item.ResourceType]) { typeNodes[item.ResourceType].identicalItems.push(item); }
+      if (typeNodes[item.ResourceType]) { typeNodes[item.ResourceType][item.BuiltIn ? 'builtInItems' : 'identicalItems'].push(item); }
     });
     identicalReady = true;
   }
@@ -153,7 +153,7 @@
   // The filter for "select all": kinds that have no checkboxes (Cannot, Not compared) select nothing.
   function filterForSelect(extra) {
     var f = S.filter;
-    var kind = (f.kind === 'Cannot' || f.kind === 'NotCompared' || f.kind === 'Identical' || f.kind === 'Other') ? '__none__' : f.kind;
+    var kind = (f.kind === 'Cannot' || f.kind === 'NotCompared' || f.kind === 'Identical' || f.kind === 'IdenticalBuiltIn' || f.kind === 'Other') ? '__none__' : f.kind;
     var out = { workload: f.workload, type: f.type, kind: kind, text: f.text };
     Object.keys(extra || {}).forEach(function (key) { out[key] = extra[key]; });
     return out;
@@ -200,9 +200,9 @@
 
   function chips(counts) {
     var out = [];
-    [['Identical', 'identical'], ['Create', 'create'], ['Update', 'update'], ['Remove', 'remove'], ['Other', 'cannot'], ['Cannot', 'cannot']].forEach(function (pair) {
+    [['Identical', 'identical'], ['IdenticalBuiltIn', 'identical'], ['Create', 'create'], ['Update', 'update'], ['Remove', 'remove'], ['Other', 'cannot'], ['Cannot', 'cannot']].forEach(function (pair) {
       if (counts[pair[0]] > 0) {
-        out.push(h('span', { 'class': 'chip-n ' + pair[1], text: counts[pair[0]] + ' ' + (pair[0] === 'Cannot' ? 'cannot approve' : pair[0] === 'Other' ? 'other drift' : label(pair[0]).toLowerCase()) }));
+        out.push(h('span', { 'class': 'chip-n ' + pair[1], text: counts[pair[0]] + ' ' + (pair[0] === 'Cannot' ? 'cannot approve' : pair[0] === 'Other' ? 'other drift' : pair[0] === 'IdenticalBuiltIn' ? 'built-in identical' : label(pair[0]).toLowerCase()) }));
       }
     });
     return out;
@@ -247,18 +247,19 @@
       h('p', { 'class': 'muted', text: SRC + ' compared with ' + TGT + '. ' + SRC + ' export: run ' + m.Source.Run + ', ' + m.Source.ExportedAt + '. ' + TGT + ' export: run ' + m.Target.Run + ', ' + m.Target.ExportedAt + '. Generated ' + m.GeneratedUtc + '. Microsoft365DSC ' + m.ModuleVersion + '.' }),
       h('div', { 'class': 'cards' }, [
         statCard('Total', t.Total),
-        statCard('Identical', t.Matching, 'good', t.Matching > 0 ? reviewRoute({ kind: 'Identical' }) : null),
+        statCard('Identical (yours)', t.Matching - (t.MatchingBuiltIn || 0), 'good', t.Matching - (t.MatchingBuiltIn || 0) > 0 ? reviewRoute({ kind: 'Identical' }) : null),
+        (t.MatchingBuiltIn || 0) > 0 ? statCard('Built-in identical', t.MatchingBuiltIn, 'muted', reviewRoute({ kind: 'IdenticalBuiltIn' })) : null,
         statCard(label('Create'), t.Missing, 'create', reviewRoute({ kind: 'Create' })),
         statCard(label('Update'), t.Different, 'update', reviewRoute({ kind: 'Update' })),
         statCard(label('Remove'), t.OnlyTarget, 'remove', reviewRoute({ kind: 'Remove' })),
         t.Other > 0 ? statCard('Other drift', t.Other, 'cannot', reviewRoute({ kind: 'Other' })) : null,
         statCard('Not compared', t.NotCompared || 0, 'cannot', reviewRoute({ kind: 'NotCompared' }))
       ]),
-      h('p', { 'class': 'muted small', text: 'Every number counts resources (a group, a policy, a user), not properties. Total = Identical + ' + label('Create') + ' + ' + label('Update') + ' + ' + label('Remove') + (t.Other > 0 ? ' + Other drift' : '') + '; Not compared is not in Total.' }),
+      h('p', { 'class': 'muted small', text: 'Every number counts resources (a group, a policy, a user), not properties. Total = Identical + built-in identical + ' + label('Create') + ' + ' + label('Update') + ' + ' + label('Remove') + (t.Other > 0 ? ' + Other drift' : '') + '; Not compared is not in Total.' }),
       cannot > 0 ? h('p', { 'class': 'muted small' }, [link(reviewRoute({ kind: 'Cannot' }), plural(cannot, 'drifted resource', 'drifted resources') + ' cannot be approved'), ' (they are included in the numbers above).']) : null
     ]);
 
-    var head = h('tr', {}, ['Workload', SRC + ' records', TGT + ' records', 'Identical', label('Create'), label('Update'), label('Remove'), 'Other drift', 'Cannot approve', 'Not compared', 'Selected']
+    var head = h('tr', {}, ['Workload', SRC + ' records', TGT + ' records', 'Identical (yours)', 'Built-in identical', label('Create'), label('Update'), label('Remove'), 'Other drift', 'Cannot approve', 'Not compared', 'Selected']
       .map(function (title, i) { return h('th', { 'class': i === 0 ? '' : 'n', text: title }); }));
     var body = tree.map(function (w) {
       var c = w.counts;
@@ -267,7 +268,7 @@
       return h('tr', {}, [
         h('td', {}, [link(reviewRoute({ workload: w.name }), w.name), h('span', { 'class': 'muted small', text: '  ' + plural(w.types.length, 'type', 'types') })]),
         h('td', { 'class': 'n', text: String(w.source) }), h('td', { 'class': 'n', text: String(w.target) }),
-        numberCell(c.Identical, reviewRoute({ workload: w.name, kind: 'Identical' })),
+        numberCell(c.Identical, reviewRoute({ workload: w.name, kind: 'Identical' })), numberCell(c.IdenticalBuiltIn, reviewRoute({ workload: w.name, kind: 'IdenticalBuiltIn' })),
         numberCell(c.Create, reviewRoute({ workload: w.name, kind: 'Create' })), numberCell(c.Update, reviewRoute({ workload: w.name, kind: 'Update' })),
         numberCell(c.Remove, reviewRoute({ workload: w.name, kind: 'Remove' })), numberCell(c.Other, reviewRoute({ workload: w.name, kind: 'Other' })),
         numberCell(c.Cannot, reviewRoute({ workload: w.name, kind: 'Cannot' })),
@@ -276,7 +277,7 @@
     });
     var all = tree.reduce(function (acc, w) { acc.source += w.source; acc.target += w.target; return acc; }, { source: 0, target: 0 });
     body.push(h('tr', { 'class': 'total' }, [h('td', { text: 'All workloads' }), h('td', { 'class': 'n', text: String(all.source) }), h('td', { 'class': 'n', text: String(all.target) }),
-      h('td', { 'class': 'n', text: String(t.Matching) }), h('td', { 'class': 'n', text: String(t.Missing) }), h('td', { 'class': 'n', text: String(t.Different) }), h('td', { 'class': 'n', text: String(t.OnlyTarget) }),
+      h('td', { 'class': 'n', text: String(t.Matching - (t.MatchingBuiltIn || 0)) }), h('td', { 'class': 'n', text: String(t.MatchingBuiltIn || 0) }), h('td', { 'class': 'n', text: String(t.Missing) }), h('td', { 'class': 'n', text: String(t.Different) }), h('td', { 'class': 'n', text: String(t.OnlyTarget) }),
       h('td', { 'class': 'n', text: String(t.Other) }), h('td', { 'class': 'n', text: String(cannot) }), h('td', { 'class': 'n', text: String(t.NotCompared || 0) }), h('td', { 'class': 'n', text: '' })]));
 
     wrap.appendChild(h('section', { 'class': 'panel' }, [
@@ -296,6 +297,7 @@
     var list;
     if (f.kind === 'NotCompared') { list = node.notCompared; }
     else if (f.kind === 'Identical') { list = node.identicalItems; }
+    else if (f.kind === 'IdenticalBuiltIn') { list = node.builtInItems; }
     else if (f.kind === 'Cannot') { list = node.items.filter(function (i) { return !i.Approvable; }); }
     else if (f.kind === 'Other') { list = node.items.filter(function (i) { return !i.Action; }); }
     else if (f.kind) { list = node.items.filter(function (i) { return i.Action === f.kind; }); }
@@ -343,7 +345,7 @@
     return node;
   }
 
-  function noPicker() { return S.filter.kind === 'NotCompared' || S.filter.kind === 'Identical'; }
+  function noPicker() { return S.filter.kind === 'NotCompared' || S.filter.kind === 'Identical' || S.filter.kind === 'IdenticalBuiltIn'; }
 
   function typeSection(typeNode, items) {
     var open = isOpenT(typeNode.ResourceType);
@@ -391,7 +393,7 @@
     groupRefs = [];
     clear(els.tree);
     var f = S.filter;
-    if (f.kind === 'Identical' && !identicalReady) {
+    if ((f.kind === 'Identical' || f.kind === 'IdenticalBuiltIn') && !identicalReady) {
       els.tree.appendChild(h('p', { 'class': 'empty', text: 'Opening the identical resources...' }));
       var wanted = f.kind;
       ensureIdentical().then(function () { if (S.filter.kind === wanted && els.tree.isConnected) { renderTree(); } },
@@ -431,7 +433,7 @@
     var typesForSelect = [];
     tree.forEach(function (w) {
       if (!S.filter.workload || w.name === S.filter.workload) {
-        w.types.forEach(function (t) { if (t.counts.Drift + t.counts.NotCompared + t.counts.Identical > 0) { typesForSelect.push(t); } });
+        w.types.forEach(function (t) { if (t.counts.Drift + t.counts.NotCompared + t.counts.Identical + t.counts.IdenticalBuiltIn > 0) { typesForSelect.push(t); } });
       }
     });
     var typeSelect = h('select', { 'aria-label': 'Resource type', on: { change: function () { navigateFilter({ type: typeSelect.value }); } } },

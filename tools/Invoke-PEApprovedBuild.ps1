@@ -34,6 +34,8 @@ param
     [Parameter(Mandatory)]
     [string]$TargetTenantDomain,
 
+    # The domain of the source export's tenant, so the build sees the same drift as the drift report (see Invoke-PEExportComparison).
+    [string]$SourceTenantDomain = '',
     [Parameter(Mandatory)]
     [string]$OutputPath,
 
@@ -115,7 +117,7 @@ $work = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-approved-' + [guid]::Ne
 try
 {
     $built = New-PEApprovedConfig -List $list -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath `
-        -TargetTenantDomain $TargetTenantDomain -DataRoot $work -CompleteWorkload $CompleteWorkload -WarningAction SilentlyContinue
+        -TargetTenantDomain $TargetTenantDomain -SourceTenantDomain $SourceTenantDomain -DataRoot $work -CompleteWorkload $CompleteWorkload -WarningAction SilentlyContinue
 }
 finally
 {

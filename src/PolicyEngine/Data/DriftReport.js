@@ -136,7 +136,7 @@
   }
 
   // ---- workloads, types and totals -------------------------------------------------------------------------------------------
-  var KINDS = ['', 'Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Identical'];
+  var KINDS = ['', 'Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Identical', 'IdenticalBuiltIn'];
   var GROUP_ORDER = { 'different': 0, 'excluded': 1, 'ignored': 2, 'only-source': 3, 'only-target': 4, 'same': 5 };
   var typeWorkloads = typeof WeakMap === 'function' ? new WeakMap() : null;
 
@@ -155,8 +155,8 @@
   }
 
   // Create / Update / Remove / Other count the drift items by what they are (Other: Ambiguous, PossibleRename and the like), whether or not they can be
-  // approved; Cannot counts the drift items that cannot be approved, of any kind. Identical counts the resources that match.
-  function emptyCounts() { return { Create: 0, Update: 0, Remove: 0, Other: 0, Cannot: 0, NotCompared: 0, Drift: 0, Identical: 0 }; }
+  // approved; Cannot counts the drift items that cannot be approved, of any kind. Identical counts the resources that match and are yours; IdenticalBuiltIn the ones\n  // that match and that every tenant has (role definitions, role settings, role policy rules: Data\DriftReportGroups.psd1).
+  function emptyCounts() { return { Create: 0, Update: 0, Remove: 0, Other: 0, Cannot: 0, NotCompared: 0, Drift: 0, Identical: 0, IdenticalBuiltIn: 0 }; }
 
   function addItem(counts, item) {
     if (item.NotCompared) { counts.NotCompared += 1; return; }
@@ -170,7 +170,7 @@
   function identicalItem(data, entry) {
     return {
       Id: entry.Id || ('Identical|' + entry.ResourceType + '|' + entry.Key), Action: null, Kind: 'Identical', ResourceType: entry.ResourceType, Key: entry.Key,
-      Workload: entry.Workload || workloadOf(data, entry), Approvable: false, NotCompared: false, Reason: '', Differences: [], Props: entry.Props || []
+      Workload: entry.Workload || workloadOf(data, entry), BuiltIn: !!entry.BuiltIn, Approvable: false, NotCompared: false, Reason: '', Differences: [], Props: entry.Props || []
     };
   }
 
@@ -193,10 +193,11 @@
   function workloadTree(data) {
     var byWorkload = Object.create(null);
     var typeNodes = Object.create(null);
-    function typeNode(resourceType, workload, source, target, identical) {
+    function typeNode(resourceType, workload, source, target, identical, builtIn) {
       if (typeNodes[resourceType]) { return typeNodes[resourceType]; }
-      var node = { ResourceType: resourceType, source: source || 0, target: target || 0, identical: identical || 0, counts: emptyCounts(), items: [], notCompared: [], identicalItems: [] };
+      var node = { ResourceType: resourceType, source: source || 0, target: target || 0, identical: identical || 0, identicalBuiltIn: builtIn || 0, counts: emptyCounts(), items: [], notCompared: [], identicalItems: [], builtInItems: [] };
       node.counts.Identical = node.identical;
+      node.counts.IdenticalBuiltIn = node.identicalBuiltIn;
       typeNodes[resourceType] = node;
       var w = byWorkload[workload];
       if (!w) { w = byWorkload[workload] = { name: workload, source: 0, target: 0, identical: 0, counts: emptyCounts(), types: [] }; }
@@ -205,9 +206,10 @@
       w.target += node.target;
       w.identical += node.identical;
       w.counts.Identical += node.identical;
+      w.counts.IdenticalBuiltIn += node.identicalBuiltIn;
       return node;
     }
-    (data.Types || []).forEach(function (t) { typeNode(t.ResourceType, t.Workload || 'Other', t.Source, t.Target, t.Identical); });
+    (data.Types || []).forEach(function (t) { typeNode(t.ResourceType, t.Workload || 'Other', t.Source, t.Target, t.Identical, t.IdenticalBuiltIn); });
     data.Items.forEach(function (item) {
       var node = typeNode(item.ResourceType, workloadOf(data, item), 0, 0, 0);
       var w = byWorkload[workloadOf(data, item)];
@@ -285,6 +287,7 @@
     if (action === 'Update') { return 'Different'; }
     if (action === 'Remove') { return 'Only in ' + targetLabel; }
     if (action === 'Identical') { return 'Identical'; }
+    if (action === 'IdenticalBuiltIn') { return 'Built-in identical'; }
     return 'Cannot be approved';
   }
 

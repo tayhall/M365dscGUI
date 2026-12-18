@@ -96,6 +96,9 @@ $SourceExportPath = & $resolveExport $SourceExportPath "${SourceTenant}Export" $
 $TargetExportPath = & $resolveExport $TargetExportPath "${TargetTenant}Export" $TargetTenant
 
 $target = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain, WriterAppId -ConfigPath $ConfigPath
+# The source export's tenant, so the build sees the same drift as the drift report (ids that belong to one tenant are not differences).
+$source = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $SourceTenant -Require TenantDomain -ConfigPath $ConfigPath
+
 # The Exchange organization name is the tenant's onmicrosoft.com domain unless the config file says otherwise.
 $organizationName = if ($target.OrganizationName -and $target.OrganizationName -notmatch 'CHANGE-ME') { $target.OrganizationName } else { $target.TenantDomain }
 $thumbprint = & $ConnectScript -Environment $TargetTenant -Role Writer -ThumbprintOnly -ConfigPath $ConfigPath
@@ -104,7 +107,7 @@ $thumbprint = & $ConnectScript -Environment $TargetTenant -Role Writer -Thumbpri
 $buildPath = Join-Path $OutputPath 'build'
 & $BuildScript -ListPath $listFull -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -TargetTenantDomain $target.TenantDomain `
     -OutputPath $buildPath -MaxAgeDays $MaxAgeDays -ApplicationId $target.WriterAppId -CertificateThumbprint $thumbprint -OrganizationName $organizationName `
-    -ExpectedTenant $targetSlug -ExpectedSourceTenant $SourceTenant.ToLowerInvariant()
+    -ExpectedTenant $targetSlug -ExpectedSourceTenant $SourceTenant.ToLowerInvariant() -SourceTenantDomain $source.TenantDomain
 
 New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
 $OutputPath = (Resolve-Path -LiteralPath $OutputPath).ProviderPath

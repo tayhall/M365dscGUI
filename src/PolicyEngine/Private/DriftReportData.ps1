@@ -57,3 +57,18 @@ function Get-PEReportPropertyName
     foreach ($d in @($Difference | Where-Object { $null -ne $_ })) { [void]$set.Add([string]$d.Property) }
     , $set
 }
+
+function Test-PEReportBuiltIn
+{
+    # Whether an identical resource is one every tenant has (Data\DriftReportGroups.psd1, BuiltInTypes), so the report counts it apart from the
+    # ones that are yours. A custom role (AADRoleDefinition with IsBuiltIn = False) is yours.
+    param ([string]$ResourceType, [object]$Record, [string[]]$BuiltInType)
+
+    if ($BuiltInType -notcontains $ResourceType) { return $false }
+    if ($ResourceType -eq 'AADRoleDefinition')
+    {
+        $map = Get-PEReportPropertyMap -Record $Record
+        if ($map.Contains('IsBuiltIn') -and [string]$map['IsBuiltIn'] -eq 'False') { return $false }
+    }
+    $true
+}

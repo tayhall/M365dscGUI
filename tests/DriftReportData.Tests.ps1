@@ -362,3 +362,26 @@ Describe 'Get-PEDriftReportData' {
     }
 }
 
+
+Describe 'Test-PEReportBuiltIn (identical resources every tenant has)' {
+    BeforeAll { Import-Module "$PSScriptRoot\..\src\PolicyEngine\PolicyEngine.psd1" -Force }
+
+    It 'counts role definitions, role settings and role policy rules as built-in, and a group as yours' {
+        InModuleScope PolicyEngine -Parameters @{ GroupsPath = (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\DriftReportGroups.psd1') } {
+            $types = @((Import-PowerShellDataFile $GroupsPath).BuiltInTypes)
+            $record = [pscustomobject]@{ Properties = @{ IsBuiltIn = 'True' } }
+            Test-PEReportBuiltIn -ResourceType 'AADRoleSetting' -Record $record -BuiltInType $types | Should -BeTrue
+            Test-PEReportBuiltIn -ResourceType 'AADRoleManagementPolicyRule' -Record $record -BuiltInType $types | Should -BeTrue
+            Test-PEReportBuiltIn -ResourceType 'AADRoleDefinition' -Record $record -BuiltInType $types | Should -BeTrue
+            Test-PEReportBuiltIn -ResourceType 'AADGroup' -Record $record -BuiltInType $types | Should -BeFalse
+        }
+    }
+
+    It 'counts a custom role (IsBuiltIn False) as yours' {
+        InModuleScope PolicyEngine -Parameters @{ GroupsPath = (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\DriftReportGroups.psd1') } {
+            $types = @((Import-PowerShellDataFile $GroupsPath).BuiltInTypes)
+            $custom = [pscustomobject]@{ Properties = @{ IsBuiltIn = 'False' } }
+            Test-PEReportBuiltIn -ResourceType 'AADRoleDefinition' -Record $custom -BuiltInType $types | Should -BeFalse
+        }
+    }
+}

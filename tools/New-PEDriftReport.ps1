@@ -22,6 +22,9 @@ param
     [Parameter(Mandatory)]
     [string]$TargetTenantDomain,
 
+    # The domain of the source export's tenant when it is another tenant than the target: properties that belong to one tenant (ObjectID, AppId, ...)
+    # are then not differences. Leave it out for two exports of the same tenant (Tenant changes).
+    [string]$SourceTenantDomain = '',
     [Parameter(Mandatory)]
     [string]$OutputPath,
 
@@ -75,7 +78,7 @@ try
 {
     Write-Step 'Drift report: comparing the exports.'
     $comparison = Invoke-PEExportComparison -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath `
-        -TargetTenantDomain $TargetTenantDomain -DataRoot $work -CompleteWorkload $CompleteWorkload -WarningAction SilentlyContinue
+        -TargetTenantDomain $TargetTenantDomain -SourceTenantDomain $SourceTenantDomain -DataRoot $work -CompleteWorkload $CompleteWorkload -WarningAction SilentlyContinue
 
     $targetState = New-PEStateFromExport -Path (Resolve-Path -LiteralPath $TargetExportPath).ProviderPath -AllowMissingLog -WarningAction SilentlyContinue
     $source = @{ Run = $SourceRun; ExportedAt = [string]$comparison.SourceState.Meta.ExportedAt; Fingerprint = (Get-PEExportFingerprint -Path $SourceExportPath) }

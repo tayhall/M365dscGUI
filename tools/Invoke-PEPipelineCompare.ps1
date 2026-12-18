@@ -38,6 +38,9 @@ param
     [Parameter(Mandatory)]
     [string]$TargetTenantDomain,
 
+    # The domain of the source export's tenant when it is another tenant than the target (PreProd to Dev): properties that belong to one tenant
+    # (ObjectID, AppId, ...) are then not differences. Leave it out for two exports of the same tenant.
+    [string]$SourceTenantDomain = '',
     [Parameter(Mandatory)]
     [string]$OutputPath,
 
@@ -119,7 +122,7 @@ function Invoke-ComparisonRun
     $root = Join-Path $work $Name
     Write-Step "Comparison '$Name': starting."
     $run = Invoke-PEExportComparison -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath `
-        -TargetTenantDomain $TargetTenantDomain -DataRoot $root -CompleteWorkload $CompleteWorkload -WorkloadPrefix $WorkloadPrefix `
+        -TargetTenantDomain $TargetTenantDomain -SourceTenantDomain $SourceTenantDomain -DataRoot $root -CompleteWorkload $CompleteWorkload -WorkloadPrefix $WorkloadPrefix `
         -SourceState $sourceState -TargetState $targetState -WarningAction SilentlyContinue
     # The findings stand on their own: if generating the configuration fails, the drift report is still written and the failure recorded.
     Write-Step "Comparison '$Name': generating the configuration."

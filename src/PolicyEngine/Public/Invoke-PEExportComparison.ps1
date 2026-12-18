@@ -28,6 +28,12 @@ function Invoke-PEExportComparison
         [Parameter(Mandatory)]
         [string]$TargetTenantDomain,
 
+        # The domain of the tenant the SOURCE export was taken from, when it is another tenant than the target (PreProd compared with Dev). The engine then
+        # knows the two are different tenants, so properties that belong to one tenant (Data\IgnoredProperties.psd1, TenantBound: a service principal's
+        # ObjectID, an application's AppId, the tenant's own domain name inside a value) are left out instead of showing as differences. Left out (the
+        # default), the source's tenant is unknown and they are compared: right for two exports of the SAME tenant (Tenant changes).
+        [string]$SourceTenantDomain = '',
+
         [Parameter(Mandatory)]
         [string]$DataRoot,
 
@@ -76,6 +82,14 @@ function Invoke-PEExportComparison
         $state = $SourceState | Select-Object -Property *
         $state.Records = @($SourceState.Records | Where-Object { [string]$_.Workload -eq $workloadName })
         $state.NotChecked = @($SourceState.NotChecked | Where-Object { $null -ne $_ -and [string]$_.ResourceType -like "$WorkloadPrefix*" })
+    }
+    if ($SourceTenantDomain -and $SourceTenantDomain.Trim() -ine $TargetTenantDomain.Trim())
+    {
+        # The blueprint takes its tenant from the state's Meta; a copy, so the caller's state is not changed.
+        $meta = @{}
+        foreach ($pair in $state.Meta.GetEnumerator()) { $meta[$pair.Key] = $pair.Value }
+        $meta['TenantId'] = $SourceTenantDomain.Trim()
+        $state = New-PEState -Records @($state.Records) -NotChecked @($state.NotChecked) -Meta $meta
     }
     Initialize-PEBlueprint -Name 'source' -State $state -DataRoot $DataRoot | Out-Null
     Set-PETenant -Slug 'target' -DisplayName 'target' -TenantId $TargetTenantDomain -Offline -DataRoot $DataRoot | Out-Null

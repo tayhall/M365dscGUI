@@ -49,3 +49,74 @@ Describe 'Invoke-PEExportComparison' {
         @($r.Findings | Where-Object { $_.State -eq 'Open' -and $_.Kind -in 'Missing', 'TargetOnly' }).Count | Should -Be 2
     }
 }
+
+Describe 'Invoke-PEExportComparison -SourceTenantDomain (two different tenants)' {
+    BeforeAll {
+        function New-TenantExport
+        {
+            # A group whose id and description differ only by the name of its own tenant (a value that names the tenant, not a setting).
+            param ([string]$TenantName, [string]$GroupId)
+            $folder = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-two-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $folder | Out-Null
+            @"
+# Generated with Microsoft365DSC version 2.26.1104.1
+param (
+)
+
+Configuration Entra
+{
+    param (
+    )
+
+    `$OrganizationName = `$ConfigurationData.NonNodeData.OrganizationName
+
+    Import-DscResource -ModuleName 'Microsoft365DSC' -ModuleVersion '2.26.1104.1'
+
+    Node localhost
+    {
+        AADGroup "AADGroup-Sales"
+        {
+            ApplicationId         = `$ConfigurationData.NonNodeData.ApplicationId;
+            DisplayName           = "Sales";
+            Ensure                = "Present";
+            Id                    = "$GroupId";
+            MailEnabled           = `$False;
+            Description          = "owner@$TenantName.onmicrosoft.com";
+            MailNickname          = "sales";
+            SecurityEnabled       = `$True;
+            TenantId              = `$ConfigurationData.NonNodeData.TenantId;
+        }
+    }
+}
+
+Entra -ConfigurationData .\ConfigurationData.psd1
+"@ | Set-Content -LiteralPath (Join-Path $folder 'export.ps1') -Encoding utf8
+            Set-Content -LiteralPath (Join-Path $folder 'export.log') -Value '' -Encoding utf8
+            $folder
+        }
+        function Invoke-TwoTenants
+        {
+            param ([string]$SourceDomain)
+            $arguments = @{ SourceExportPath = (New-TenantExport 'contoso-prod' 'bbbbbbbb-0000-0000-0000-000000000001'); TargetExportPath = (New-TenantExport 'contoso-dev' 'bbbbbbbb-0000-0000-0000-000000000002')
+                TargetTenantDomain = 'contoso-dev.onmicrosoft.com'; DataRoot = (Join-Path ([System.IO.Path]::GetTempPath()) ('pe-two-root-' + [guid]::NewGuid().ToString('N'))); CompleteWorkload = 'AAD' }
+            if ($SourceDomain) { $arguments.SourceTenantDomain = $SourceDomain }
+            Invoke-PEExportComparison @arguments -WarningAction SilentlyContinue
+        }
+    }
+
+    It 'shows a value that names the tenant as a difference when the source tenant is not given' {
+        $open = @((Invoke-TwoTenants).Findings | Where-Object { $_.State -eq 'Open' -and $_.Kind -eq 'Changed' -and $_.ResourceType -eq 'AADGroup' })
+        $open.Count | Should -Be 1
+        @($open.Differences.Property) | Should -Be @('Description')
+    }
+
+    It 'does not show it when the source is another tenant, so the group is identical' {
+        $open = @((Invoke-TwoTenants -SourceDomain 'contoso-prod.onmicrosoft.com').Findings | Where-Object { $_.State -eq 'Open' })
+        $open.Count | Should -Be 0
+    }
+
+    It 'still shows it when the source domain is the target''s own' {
+        $open = @((Invoke-TwoTenants -SourceDomain 'contoso-dev.onmicrosoft.com').Findings | Where-Object { $_.State -eq 'Open' -and $_.Kind -eq 'Changed' })
+        $open.Count | Should -Be 1
+    }
+}

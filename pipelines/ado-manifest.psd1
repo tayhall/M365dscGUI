@@ -43,6 +43,7 @@
         'src\PolicyEngine\Private\GuiRevertConfig.ps1'
         'src\PolicyEngine\Private\ModuleGuard.ps1'
         'src\PolicyEngine\Private\Normalize.ps1'
+        'src\PolicyEngine\Private\Progress.ps1'
         'src\PolicyEngine\Private\Parse.ps1'
         'src\PolicyEngine\Private\Rectify.ps1'
         'src\PolicyEngine\Private\RectifyPlanSafe.ps1'

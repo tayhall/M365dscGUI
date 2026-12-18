@@ -56,3 +56,30 @@ Describe 'Export-PEAdoRepo' {
         { & $tool -Destination (Join-Path $root 'data\ado') } | Should -Throw '*inside this repo*'
     }
 }
+
+Describe 'ADO manifest completeness' {
+    It 'carries every file that defines a function the carried code calls' {
+        $root = Resolve-Path (Join-Path $PSScriptRoot '..')
+        $manifest = Import-PowerShellDataFile (Join-Path $root 'pipelines\ado-manifest.psd1')
+        $listed = @($manifest.Include) + @($manifest.ModuleFiles) | ForEach-Object { (Join-Path $root $_).TrimEnd('\') }
+        $isKept = { param ($path) [bool]($listed | Where-Object { $path -eq $_ -or $path.StartsWith($_ + '\') }) }
+        $all = @(Get-ChildItem (Join-Path $root 'src'), (Join-Path $root 'tools'), (Join-Path $root 'pipelines\scripts') -Recurse -Filter *.ps1 -File)
+        $definedIn = @{}
+        $kept = @()
+        foreach ($file in $all)
+        {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
+            foreach ($f in $ast.FindAll({ param ($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $definedIn[$f.Name] = $file.FullName }
+            if (& $isKept $file.FullName) { $kept += ,@($file, $ast) }
+        }
+        $missing = foreach ($pair in $kept)
+        {
+            foreach ($c in $pair[1].FindAll({ param ($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+            {
+                $name = $c.GetCommandName()
+                if ($name -and $definedIn.ContainsKey($name) -and -not (& $isKept $definedIn[$name])) { "$name (in $($definedIn[$name].Substring($root.Path.Length + 1))) is called by $($pair[0].Name)" }
+            }
+        }
+        @($missing | Sort-Object -Unique) | Should -BeNullOrEmpty
+    }
+}

@@ -21,7 +21,7 @@
         'tools\Invoke-PETests.ps1'
         'tools\New-PEDriftReport.ps1'
         'tools\PEAppPath.ps1'
-        'tools\PEApply.Common.ps1'
+        'tools\PEMof.ps1'
         'tests\driftreport'
         'docs\handover.md'
         'docs\upstream-issues.md'

@@ -3,7 +3,7 @@
     Applies or tests one compiled Microsoft365DSC configuration from PowerShell 7 with Invoke-DscResource: no Local Configuration Manager,
     no Windows PowerShell 5.1, no WinRM endpoint.
 .DESCRIPTION
-    Same input and same JSON result as tools\Invoke-PELcm.ps1, so a caller can use either. It reads the instances of the compiled MOF
+    Input: a compiled MOF and a mode. Result: one JSON line. It reads the instances of the compiled MOF
     (Get-PEMofResource) and, in the order of the MOF (= the order of the configuration), calls Microsoft365DSC's own resources through
     Invoke-DscResource of M365DSC.PSDesiredStateConfiguration (the engine Microsoft365DSC itself compiles with; its version is the one
     DSC's dependency manifest requires).
@@ -39,7 +39,7 @@ if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion -lt [vers
 {
     throw "Run this from PowerShell 7.6 or later (this is $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion))."
 }
-. (Join-Path $PSScriptRoot 'PEApply.Common.ps1')
+. (Join-Path $PSScriptRoot 'PEMof.ps1')
 
 $errorText = $null
 $inDesired = [System.Collections.Generic.List[string]]::new()

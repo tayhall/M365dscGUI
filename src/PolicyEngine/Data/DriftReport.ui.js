@@ -243,7 +243,7 @@
     var c = data.Coverage;
     if (!c) { return null; }
     var parts = [];
-    Object.keys(c.ByCause || {}).forEach(function (name) { if (c.ByCause[name] > 0) { parts.push(c.ByCause[name] + ' ' + name.toLowerCase()); } });
+    Object.keys(c.ByCause || {}).forEach(function (name) { if (c.ByCause[name] > 0) { parts.push(name + ' ' + c.ByCause[name]); } });
     var text = 'Coverage: ' + c.TypesCompared + ' of ' + c.TypesSeen + ' resource types compared' + (parts.length ? '; not compared: ' + parts.join(', ') : '') + '. A type that was not compared says nothing about drift.';
     return h('p', { 'class': 'muted small', text: text });
   }

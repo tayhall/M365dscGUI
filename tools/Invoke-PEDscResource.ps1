@@ -86,7 +86,21 @@ try
                     if ($try -gt 1 -and $VerifyWaitSeconds -gt 0) { Start-Sleep -Seconds $VerifyWaitSeconds }
                     $ok = & $test
                 }
-                if (-not $ok) { throw 'not in the desired state after the Set' }
+                if (-not $ok)
+                {
+                    # Say what DSC found different: one more Test with its verbose stream, the lines that name a difference (at most 12).
+                    $detail = ''
+                    try
+                    {
+                        $said = @(M365DSC.PSDesiredStateConfiguration\Invoke-DscResource @invoke -Method Test -Verbose 4>&1 |
+                                Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { [string]$_.Message } |
+                                Where-Object { $_ -match 'differ|drift|not in the desired|mismatch|Current|Desired' } | Select-Object -First 12 |
+                                ForEach-Object { $_.Substring(0, [Math]::Min($_.Length, 300)) })
+                        if ($said.Count -gt 0) { $detail = '. DSC said: ' + ($said -join ' | ') }
+                    }
+                    catch { }
+                    throw "not in the desired state after the Set$detail"
+                }
             }
             if ($ok) { $inDesired.Add($resource.ResourceId) }
             else { $notInDesired.Add([ordered]@{ ResourceId = $resource.ResourceId; Error = $null }) }

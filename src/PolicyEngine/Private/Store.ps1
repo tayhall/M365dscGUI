@@ -143,59 +143,6 @@ function Write-PEJsonNew
     }
 }
 
-function Write-PETextNew
-{
-    # Text counterpart of Write-PEJsonNew: fails if the file exists; written to a unique temp file and moved into place
-    # without overwrite. UTF-8, with a byte order mark when -Bom (scripts with non-ASCII text).
-    [CmdletBinding()]
-    param
-    (
-        [Parameter(Mandatory)]
-        [string]$Path,
-
-        [Parameter(Mandatory)]
-        [AllowEmptyString()]
-        [string]$Text,
-
-        [switch]$Bom
-    )
-
-    $parent = Split-Path -Parent $Path
-    if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container))
-    {
-        New-Item -ItemType Directory -Path $parent -Force | Out-Null
-    }
-    if (Test-Path -LiteralPath $Path)
-    {
-        throw "File already exists, refusing to overwrite: $Path"
-    }
-
-    $temp = '{0}.{1}.tmp' -f $Path, [guid]::NewGuid().ToString('N')
-    try
-    {
-        [System.IO.File]::WriteAllText($temp, $Text, [System.Text.UTF8Encoding]::new([bool]$Bom))
-        try
-        {
-            Move-PEFileNoOverwrite -Source $temp -Destination $Path
-        }
-        catch [System.IO.IOException]
-        {
-            if (Test-Path -LiteralPath $Path)
-            {
-                throw "File already exists, refusing to overwrite: $Path"
-            }
-            throw
-        }
-    }
-    finally
-    {
-        if (Test-Path -LiteralPath $temp)
-        {
-            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
-        }
-    }
-}
-
 function Move-PEFileNoOverwrite
 {
     # File.Move never overwrites: it throws an IOException if the destination exists. A separate function so tests can

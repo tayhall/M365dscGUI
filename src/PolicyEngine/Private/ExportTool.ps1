@@ -1,69 +1,6 @@
-function Get-PEExportToolArgument
-{
-    # The argument list for running tools\Export-M365DscTenant.ps1 in a child pwsh with -File. `pwsh -File` binds one
-    # string per parameter value (an array becomes separate positional arguments, so 'Intune' would land in -Role), so
-    # the workloads go as ONE comma-joined string; the tool splits it.
-    [CmdletBinding()]
-    [OutputType([string[]])]
-    param
-    (
-        [Parameter(Mandatory)]
-        [string[]]$Workloads,
-
-        [Parameter(Mandatory)]
-        [string]$OutputPath,
-
-        [string]$Tenant = 'master'
-    )
-
-    $tool = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))) 'tools\Export-M365DscTenant.ps1'
-    $arguments = [string[]]@('-NoProfile', '-File', $tool, '-Workloads', ($Workloads -join ','), '-OutputPath', $OutputPath)
-    if ($Tenant -ne 'master') { $arguments += @('-Tenant', $Tenant) }
-    return $arguments
-}
-
 # Set by the GUI worker around a job (Invoke-PEGuiRequest): a script block that returns $true when the user cancelled the job.
 # The wait below calls it about twice a second, so a long export can be stopped.
 $script:PEJobCancelCheck = $null
-
-function Invoke-PEExportToolProcess
-{
-    # Runs the export tool in a child pwsh (this installation's) that shares this console, so its output still shows; throws on
-    # a non-zero exit code. While it runs, $script:PEJobCancelCheck is asked whether the job was cancelled: if so the child and
-    # everything it started are stopped and an OperationCanceledException is thrown.
-    [CmdletBinding()]
-    param
-    (
-        [Parameter(Mandatory)]
-        [string[]]$ArgumentList
-    )
-
-    $info = [System.Diagnostics.ProcessStartInfo]::new((Get-PERectifyPwshPath))
-    foreach ($argument in $ArgumentList) { $info.ArgumentList.Add($argument) }
-    $info.UseShellExecute = $false
-    $process = [System.Diagnostics.Process]::Start($info)
-    try
-    {
-        while (-not $process.WaitForExit(500))
-        {
-            if ($script:PEJobCancelCheck -and (& $script:PEJobCancelCheck))
-            {
-                $process.Kill($true)
-                $process.WaitForExit()
-                throw [System.OperationCanceledException]::new('Cancelled by request.')
-            }
-        }
-    }
-    finally
-    {
-        # Also when the caller is stopped (Ctrl+C in the worker): never leave an export running behind it.
-        if (-not $process.HasExited) { $process.Kill($true) }
-    }
-    if ($process.ExitCode -ne 0)
-    {
-        throw "Export failed with exit code $($process.ExitCode)."
-    }
-}
 
 function Split-PEExportComponent
 {

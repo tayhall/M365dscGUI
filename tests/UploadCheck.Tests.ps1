@@ -200,28 +200,6 @@ Describe 'New-PEUploadCheck' {
         (Get-PETenant -Slug 'acme' -DataRoot $script:Temp).TenantId | Should -Be ''
     }
 
-    It 'marks a blueprint type of a kept workload NotChecked when the earlier check never read it' {
-        # main holds the fixtures' records and an Exchange sharing policy that no fixture holds. The own blueprint is seeded from
-        # an Entra and Exchange upload (no sharing policy), the policy is moved into it (v2), then Entra alone is uploaded: Exchange
-        # is kept from the earlier check, which was made against v1 and never read EXOSharingPolicy.
-        New-MainBlueprint -Root $script:Temp -Extra ([pscustomobject]@{ ResourceType = 'EXOSharingPolicy'; Key = 'Default Sharing Policy'; Workload = 'Exchange Online'; TenantId = 'm.example'; Properties = [ordered]@{ Name = 'Default Sharing Policy'; Enabled = $true; Ensure = 'Present' } })
-        Set-PETenant -Slug 'acme' -Blueprints @('main') -DataRoot $script:Temp | Out-Null
-        New-PEUploadCheck -Tenant 'acme' -File @(Get-UploadFile 'entra.ps1', 'exchange.ps1') -TenantDomain 'acme.example' -DataRoot $script:Temp | Out-Null
-        Initialize-PETenantBlueprint -Slug 'acme' -MasterBlueprint 'main' -FromCheck -DataRoot $script:Temp | Out-Null
-        Start-Sleep -Seconds 1
-        New-PEUploadCheck -Tenant 'acme' -File @(Get-UploadFile 'entra.ps1', 'exchange.ps1') -DataRoot $script:Temp | Out-Null
-        Move-PEBlueprintItem -From 'main' -To 'acme' -Item @([pscustomobject]@{ ResourceType = 'EXOSharingPolicy'; Key = 'Default Sharing Policy' }) -Reason 'wanted' -ExpectedVersion 1 -DataRoot $script:Temp | Should -Be 2
-        Start-Sleep -Seconds 1
-        $result = New-PEUploadCheck -Tenant 'acme' -File @(Get-UploadFile 'entra.ps1') -DataRoot $script:Temp
-        @($result.Findings | Where-Object { $_.Kind -eq 'Missing' -and $_.ResourceType -eq 'EXOSharingPolicy' }).Count | Should -Be 0
-        $check = Get-PECheck -CheckId $result.CheckId -DataRoot $script:Temp
-        $check.BlueprintVersion | Should -Be 2
-        @($check.State.NotChecked | Where-Object { $_.ResourceType -eq 'EXOSharingPolicy' }).Count | Should -Be 1
-        # What the earlier check did read stays as it was: its accepted domain is kept, and nothing of it is NotChecked.
-        @($check.State.Records | Where-Object ResourceType -EQ 'EXOAcceptedDomain').Count | Should -Be 1
-        @($check.State.NotChecked | Where-Object { $_.ResourceType -eq 'EXOAcceptedDomain' }).Count | Should -Be 0
-    }
-
     It 'marks a type the own blueprint gained after the earlier check NotChecked when its workload is kept' {
         # The same, with the sharing policy added to the own blueprint directly: no layer held it when the earlier check was made.
         New-MainBlueprint -Root $script:Temp

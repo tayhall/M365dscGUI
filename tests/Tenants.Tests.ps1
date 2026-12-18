@@ -44,14 +44,6 @@ Describe 'Tenant app files' {
         }
     }
 
-    It 'passes the tenant to the export tool and leaves the default command line alone' {
-        $default = @(& (Get-Module PolicyEngine) { Get-PEExportToolArgument -Workloads 'AAD' -OutputPath 'C:\out' })
-        $default | Should -Not -Contain '-Tenant'
-        $dev = @(& (Get-Module PolicyEngine) { Get-PEExportToolArgument -Workloads 'AAD' -OutputPath 'C:\out' -Tenant 'dev' })
-        $i = [array]::IndexOf($dev, '-Tenant')
-        $i | Should -BeGreaterThan 0
-        $dev[$i + 1] | Should -Be 'dev'
-    }
 }
 
 Describe 'Tenant registry' {
@@ -68,22 +60,6 @@ Describe 'Tenant registry' {
         $tenants = @(Get-PETenant -DataRoot $script:Temp)
         $tenants[0].Slug | Should -Be 'master'
         $tenants[0].Role | Should -Be 'Master'
-    }
-
-    It 'registers replicas, updates them and removes them, but never the master' {
-        Set-PETenant -Slug 'dev' -DisplayName 'Dev tenant' -TenantId 'contoso-dev.onmicrosoft.com' -DataRoot $script:Temp | Out-Null
-        Set-PETenant -Slug 'test' -DataRoot $script:Temp | Out-Null
-        (Get-PETenant -Slug 'dev' -DataRoot $script:Temp).Role | Should -Be 'Replica'
-        (Get-PETenant -Slug 'dev' -DataRoot $script:Temp).TenantId | Should -Be 'contoso-dev.onmicrosoft.com'
-        Set-PETenant -Slug 'dev' -DisplayName 'Dev (renamed)' -DataRoot $script:Temp | Out-Null
-        $dev = Get-PETenant -Slug 'dev' -DataRoot $script:Temp
-        $dev.DisplayName | Should -Be 'Dev (renamed)'
-        $dev.TenantId | Should -Be 'contoso-dev.onmicrosoft.com'
-        @(Get-PETenant -DataRoot $script:Temp).Slug | Should -Be @('master', 'dev', 'test')
-        Remove-PETenant -Slug 'test' -DataRoot $script:Temp
-        @(Get-PETenant -DataRoot $script:Temp).Slug | Should -Be @('master', 'dev')
-        { Remove-PETenant -Slug 'master' -DataRoot $script:Temp } | Should -Throw '*master*'
-        { Get-PETenant -Slug 'nope' -DataRoot $script:Temp } | Should -Throw '*not registered*'
     }
 
     It 'marks a tenant offline, keeps that when it is updated, and defaults to online' {
@@ -113,80 +89,6 @@ Describe 'Tenant registry' {
         (Get-PETenant -Slug 'old' -DataRoot $script:Temp).Offline | Should -BeFalse
     }
 
-    It 'keeps decisions per tenant: one for every tenant, one for dev only' {
-        Set-PEDecision -Kind Unmanaged -ResourceType AADGroup -Key 'Everywhere' -Reason 'all' -DataRoot $script:Temp | Out-Null
-        Set-PEDecision -Kind Unmanaged -ResourceType AADGroup -Key 'DevOnly' -Reason 'dev' -Tenant 'dev' -DataRoot $script:Temp | Out-Null
-        Set-PEDecision -Kind Unmanaged -ResourceType AADGroup -Key 'DevOnly' -Reason 'master too' -Tenant 'master' -DataRoot $script:Temp | Out-Null
-        @(Get-PEDecision -Tenant 'dev' -DataRoot $script:Temp | ForEach-Object Reason | Sort-Object) | Should -Be @('all', 'dev')
-        @(Get-PEDecision -Tenant 'master' -DataRoot $script:Temp | ForEach-Object Reason | Sort-Object) | Should -Be @('all', 'master too')
-        @(Get-PEDecision -DataRoot $script:Temp).Count | Should -Be 3
-        Remove-PEDecision -Kind Unmanaged -ResourceType AADGroup -Key 'DevOnly' -Tenant 'dev' -DataRoot $script:Temp
-        @(Get-PEDecision -Tenant 'dev' -DataRoot $script:Temp | ForEach-Object Reason | Sort-Object) | Should -Be @('all')
-        @(Get-PEDecision -Tenant 'master' -DataRoot $script:Temp | ForEach-Object Reason).Count | Should -Be 2
-    }
-}
-
-Describe 'Checks per tenant' {
-    BeforeEach {
-        $script:Temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-tenants-' + [guid]::NewGuid())
-        New-Item -ItemType Directory -Path $script:Temp | Out-Null
-        $records = @(InModuleScope PolicyEngine -Parameters @{ F = $script:Mini } {
-                Read-PEExport -Path $F -TenantId 'tenant-1' | ForEach-Object { ConvertTo-PENormalizedRecord -Record $_ }
-            })
-        $state = InModuleScope PolicyEngine -Parameters @{ R = $records } {
-            New-PEState -Records $R -NotChecked @() -Meta @{ TenantId = 'tenant-1'; ExportedAt = '2026-10-01T00:00:00Z' }
-        }
-        Initialize-PEBlueprint -Name 'main' -State $state -DataRoot $script:Temp | Out-Null
-    }
-
-    AfterEach {
-        Remove-Item $script:Temp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-
-    It 'a check records its tenant and the latest check is looked up per tenant' {
-        $masterFolder = New-ExportFolder -Root $script:Temp
-        $master = Invoke-PEFullCheck -BlueprintName 'main' -ExportScript { $masterFolder }.GetNewClosure() -TargetTenantId 'tenant-1' -DataRoot $script:Temp
-        Start-Sleep -Milliseconds 1100
-        $devFolder = New-ExportFolder -Root $script:Temp -CaDisabled
-        $dev = Invoke-PEFullCheck -BlueprintName 'main' -Tenant 'dev' -ExportScript { $devFolder }.GetNewClosure() -TargetTenantId 'tenant-dev' -DataRoot $script:Temp
-        (Get-PECheck -CheckId $dev.CheckId -DataRoot $script:Temp).TenantSlug | Should -Be 'dev'
-        (Get-PECheck -Latest -Kind Full -DataRoot $script:Temp).CheckId | Should -Be $master.CheckId
-        (Get-PECheck -Latest -Kind Full -Tenant 'dev' -DataRoot $script:Temp).CheckId | Should -Be $dev.CheckId
-        # the dev tenant differs from the blueprint in the CA state; the master does not
-        @($dev.Findings | Where-Object { $_.Kind -eq 'Changed' -and $_.ResourceType -eq 'AADConditionalAccessPolicy' }).Count | Should -Be 1
-        @($master.Findings | Where-Object { $_.Kind -eq 'Changed' -and $_.ResourceType -eq 'AADConditionalAccessPolicy' }).Count | Should -Be 0
-        { Get-PECheck -Latest -Kind Full -Tenant 'other' -DataRoot $script:Temp } | Should -Throw "*tenant 'other'*"
-    }
-
-    It 'a check written before tenants existed belongs to the master' {
-        $folder = New-ExportFolder -Root $script:Temp
-        $check = Invoke-PEFullCheck -BlueprintName 'main' -ExportScript { $folder }.GetNewClosure() -TargetTenantId 'tenant-1' -DataRoot $script:Temp
-        $path = Join-Path $script:Temp "checks\$($check.CheckId)\result.json"
-        $json = Get-Content $path -Raw | ConvertFrom-Json
-        $json.PSObject.Properties.Remove('TenantSlug')
-        $json | ConvertTo-Json -Depth 30 | Set-Content $path
-        (Get-PECheck -Latest -Kind Full -Tenant 'master' -DataRoot $script:Temp).CheckId | Should -Be $check.CheckId
-        { Get-PECheck -Latest -Kind Full -Tenant 'dev' -DataRoot $script:Temp } | Should -Throw
-    }
-
-    It 'a scope check of the dev tenant folds into the latest check of the dev tenant only' {
-        $masterFolder = New-ExportFolder -Root $script:Temp
-        $master = Invoke-PEFullCheck -BlueprintName 'main' -ExportScript { $masterFolder }.GetNewClosure() -TargetTenantId 'tenant-1' -DataRoot $script:Temp
-        Start-Sleep -Milliseconds 1100
-        $devFolder = New-ExportFolder -Root $script:Temp -CaDisabled
-        $dev = Invoke-PEFullCheck -BlueprintName 'main' -Tenant 'dev' -ExportScript { $devFolder }.GetNewClosure() -TargetTenantId 'tenant-dev' -DataRoot $script:Temp
-        Start-Sleep -Milliseconds 1100
-        Set-PEScope -Name 'ca' -Types 'AADConditionalAccessPolicy' -DataRoot $script:Temp | Out-Null
-        $scope = Invoke-PEScopeCheck -Scope 'ca' -BlueprintName 'main' -Tenant 'dev' -ExportScript { $devFolder }.GetNewClosure() -TargetTenantId 'tenant-dev' -DataRoot $script:Temp
-        $scope.BasedOn | Should -Be $dev.CheckId
-        (Get-PECheck -CheckId $scope.CheckId -DataRoot $script:Temp).TenantSlug | Should -Be 'dev'
-        (Get-PECheck -Latest -Kind Full -DataRoot $script:Temp).CheckId | Should -Be $master.CheckId
-    }
-
-    It 'adding blueprint types is refused for a replica' {
-        Set-PETenant -Slug 'dev' -DataRoot $script:Temp | Out-Null
-        { Add-PEBlueprintType -Name 'main' -Types 'AADNamedLocationPolicy' -Reason 'x' -Tenant 'dev' -ExportScript { throw 'must not export' } -DataRoot $script:Temp } | Should -Throw '*replica*'
-    }
 }
 
 Describe 'Test-PEAppOwnership (an application is reused only when this tool recorded creating it)' {

@@ -61,15 +61,3 @@ Describe 'Connect-PETenant' {
     }
 }
 
-Describe 'Get-PETenantSetupScript' {
-    It 'is built from DSC commands only and names the steps DSC does not do' {
-        $text = Get-PETenantSetupScript
-        $text | Should -Match 'Get-M365DSCCompiledPermissionList'
-        $text | Should -Match 'Update-M365DSCAzureAdApplication'
-        $text | Should -Match 'RequiredVersion 2\.\d+'
-        $text | Should -Match 'admin consent'
-        $text | Should -Match 'Global Reader'
-        $text | Should -Match 'Connect-PETenant'
-        $text | Should -Match '\{slug\}'
-    }
-}

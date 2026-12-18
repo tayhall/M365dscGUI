@@ -24,28 +24,7 @@ BeforeAll {
     }
 }
 
-Describe 'Get-PEExportToolArgument' {
-    It 'passes the workloads as ONE comma-joined string' {
-        $a = @(& (Get-Module PolicyEngine) { Get-PEExportToolArgument -Workloads 'AAD', 'Intune', 'EXO' -OutputPath 'C:\x y\out' })
-        $i = [array]::IndexOf($a, '-Workloads')
-        $i | Should -BeGreaterThan -1
-        $a[$i + 1] | Should -Be 'AAD,Intune,EXO'
-        $a[[array]::IndexOf($a, '-OutputPath') + 1] | Should -Be 'C:\x y\out'
-        $a | Should -Contain '-File'
-    }
-}
-
 Describe 'tools\Export-M365DscTenant.ps1 parameter binding (offline)' {
-    It 'binds the default child arguments: Workloads split, Role stays default, nothing positional' {
-        $arguments = @(& (Get-Module PolicyEngine) { Get-PEExportToolArgument -Workloads 'AAD', 'Intune', 'EXO', 'Teams' -OutputPath 'C:\out' })
-        # Drop '-NoProfile -File <tool>' (the probe is run with -File itself).
-        $rest = $arguments[3..($arguments.Count - 1)]
-        $bound = Invoke-ToolBindingProbe -ArgumentList $rest
-        $bound.Role | Should -Be 'Reader'
-        @($bound.Workloads) | Should -Be @('AAD', 'Intune', 'EXO', 'Teams')
-        $bound.OutputPath | Should -Be 'C:\out'
-    }
-
     It 'splits a comma-joined value and trims blanks' {
         $bound = Invoke-ToolBindingProbe -ArgumentList @('-Workloads', 'AAD, Intune,,EXO')
         @($bound.Workloads) | Should -Be @('AAD', 'Intune', 'EXO')
@@ -59,62 +38,6 @@ Describe 'tools\Export-M365DscTenant.ps1 parameter binding (offline)' {
 
     It 'documents the failure the old call had: an array through -File lands in -Role' {
         { Invoke-ToolBindingProbe -ArgumentList @('-Workloads', 'AAD', 'Intune') } | Should -Throw '*Role*'
-    }
-}
-
-Describe 'Invoke-PEFullCheck default export path' {
-    BeforeEach {
-        $script:Temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-exporttool-' + [guid]::NewGuid())
-        New-Item -ItemType Directory -Path $script:Temp | Out-Null
-        $state = & (Get-Module PolicyEngine) {
-            New-PEState -Records @([pscustomobject]@{ ResourceType = 'AADGroup'; Key = 'G'; Workload = 'Entra ID'; Properties = [ordered]@{ DisplayName = 'G' } }) -NotChecked @() -Meta @{ TenantId = 't' }
-        }
-        Initialize-PEBlueprint -Name 'main' -State $state -DataRoot $script:Temp | Out-Null
-        $script:Captured = $null
-        $script:MiniFixture = Join-Path $PSScriptRoot 'fixtures\mini-export.ps1'
-        Mock -ModuleName PolicyEngine Get-PEReaderTenantId { 'reader-tenant' }
-        Mock -ModuleName PolicyEngine Invoke-PEExportToolProcess {
-            param ($ArgumentList)
-            $script:Captured = @($ArgumentList)
-            $out = $ArgumentList[[array]::IndexOf($ArgumentList, '-OutputPath') + 1]
-            New-Item -ItemType Directory -Path $out -Force | Out-Null
-            Copy-Item $script:MiniFixture (Join-Path $out 'export.ps1')
-        }
-    }
-
-    AfterEach {
-        Remove-Item -LiteralPath $script:Temp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-
-    It 'starts the tool with arguments that bind Workloads correctly and leave Role at Reader' {
-        Invoke-PEFullCheck -BlueprintName 'main' -DataRoot $script:Temp -WarningAction SilentlyContinue | Out-Null
-        $script:Captured | Should -Not -BeNullOrEmpty
-        $rest = $script:Captured[3..($script:Captured.Count - 1)]
-        $bound = Invoke-ToolBindingProbe -ArgumentList $rest
-        $bound.Role | Should -Be 'Reader'
-        @($bound.Workloads) | Should -Be @('AAD', 'Intune', 'EXO', 'Teams')
-    }
-
-    It 'honours a custom -Workloads list' {
-        Invoke-PEFullCheck -BlueprintName 'main' -Workloads 'AAD', 'Teams' -DataRoot $script:Temp -WarningAction SilentlyContinue | Out-Null
-        $bound = Invoke-ToolBindingProbe -ArgumentList ($script:Captured[3..($script:Captured.Count - 1)])
-        @($bound.Workloads) | Should -Be @('AAD', 'Teams')
-    }
-}
-
-Describe 'the scheduled full-check path' {
-    It 'tools\Invoke-PEFullCheck.ps1 forwards its workloads to Invoke-PEFullCheck as a string array parameter (in-process)' {
-        $tool = Resolve-Path "$PSScriptRoot\..\tools\Invoke-PEFullCheck.ps1"
-        $text = Get-Content $tool -Raw
-        $text | Should -Match 'Invoke-PEFullCheck @arguments'
-        $text | Should -Match 'Workloads = \$Workloads'
-    }
-
-    It 'the scheduled task starts the tool with only -BlueprintName, so the default workloads apply' {
-        . "$PSScriptRoot\..\tools\PESchedule.Common.ps1"
-        $def = Get-PEScheduleDefinition -BlueprintName 'test' -PwshPath 'pwsh' -ToolsPath 'D:\r\tools'
-        $def.FullCheck.Argument | Should -Be '-NoProfile -File D:\r\tools\Invoke-PEFullCheck.ps1 -BlueprintName test'
-        $def.FullCheck.Argument | Should -Not -Match 'Workloads'
     }
 }
 
@@ -211,25 +134,6 @@ export -ConfigurationData .\ConfigurationData.psd1
     }
 }
 
-Describe 'Invoke-PEExportToolProcess' {
-    It 'returns when the process ends with exit code 0 and throws on any other exit code' {
-        { & (Get-Module PolicyEngine) { Invoke-PEExportToolProcess -ArgumentList '-NoProfile', '-Command', 'exit 0' } } | Should -Not -Throw
-        { & (Get-Module PolicyEngine) { Invoke-PEExportToolProcess -ArgumentList '-NoProfile', '-Command', 'exit 3' } } | Should -Throw '*exit code 3*'
-    }
-
-    It 'stops the process and throws OperationCanceledException when the job cancel check says so' {
-        $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        $caught = $null
-        try { & (Get-Module PolicyEngine) { $script:PEJobCancelCheck = { $true }; try { Invoke-PEExportToolProcess -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 120' } finally { $script:PEJobCancelCheck = $null } } }
-        catch { $caught = $_.Exception }
-        $caught | Should -BeOfType ([System.OperationCanceledException])
-        $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
-    }
-
-    It 'does not stop a process whose job is not cancelled' {
-        { & (Get-Module PolicyEngine) { $script:PEJobCancelCheck = { $false }; try { Invoke-PEExportToolProcess -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 1' } finally { $script:PEJobCancelCheck = $null } } } | Should -Not -Throw
-    }
-}
 Describe 'Remove-PEExportPart' {
     BeforeEach {
         $script:PartDir = Join-Path $TestDrive ('part-' + [guid]::NewGuid().ToString('N'))

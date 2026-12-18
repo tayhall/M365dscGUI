@@ -34,12 +34,6 @@ Describe 'Tenant blueprint layers' {
         if (Test-Path $script:Temp) { Remove-Item $script:Temp -Recurse -Force }
     }
 
-    It 'reads a tenant with no stored list as the master blueprint alone' {
-        (Get-PETenant -Slug 'dev' -DataRoot $script:Temp).Blueprints | Should -BeNullOrEmpty
-        $layers = & (Get-Module PolicyEngine) { Get-PETenantBlueprint -Tenant 'dev' -MasterBlueprint 'prod' -DataRoot $args[0] } $script:Temp
-        @($layers) | Should -Be @('prod')
-    }
-
     It 'creates the tenant blueprint as a copy of the latest master version and records the list' {
         Initialize-PETenantBlueprint -Slug 'dev' -MasterBlueprint 'prod' -DataRoot $script:Temp | Should -Be 'dev'
         @((Get-PETenant -Slug 'dev' -DataRoot $script:Temp).Blueprints) | Should -Be @('prod', 'dev')
@@ -97,35 +91,6 @@ Describe 'Tenant blueprint layers' {
         $t.DisplayName | Should -Be 'Robs tenant'
         @($t.Blueprints) | Should -Be @('prod', 'dev')
         $t.TenantId | Should -Be 'dev.onmicrosoft.com'
-    }
-
-    Context 'Migration script' {
-        BeforeEach {
-            Set-PETenant -Slug 'qa' -DisplayName 'QA' -TenantId 'qa.onmicrosoft.com' -DataRoot $script:Temp | Out-Null
-            $script:Tool = Join-Path (Join-Path $PSScriptRoot '..') (Join-Path 'tools' 'Initialize-PETenantBlueprints.ps1')
-        }
-
-        It 'changes nothing under -WhatIf' {
-            $result = @(& $script:Tool -MasterBlueprint 'prod' -DataRoot $script:Temp -WhatIf)
-            @($result | ForEach-Object Action) | Should -Be @('WouldCreate', 'WouldCreate')
-            @((Get-PETenant -Slug 'dev' -DataRoot $script:Temp).Blueprints) | Should -BeNullOrEmpty
-            @(Get-TestVersion -Name 'dev' -Root $script:Temp) | Should -BeNullOrEmpty
-        }
-
-        It 'gives every replica its own blueprint, leaves the master tenant alone, and does nothing the second time' {
-            $first = @(& $script:Tool -MasterBlueprint 'prod' -DataRoot $script:Temp)
-            @($first | ForEach-Object Slug | Sort-Object) | Should -Be @('dev', 'qa')
-            @($first | ForEach-Object Action | Sort-Object -Unique) | Should -Be @('Created')
-            foreach ($slug in 'dev', 'qa')
-            {
-                @((Get-PETenant -Slug $slug -DataRoot $script:Temp).Blueprints) | Should -Be @('prod', $slug)
-                @(Get-TestVersion -Name $slug -Root $script:Temp) | Should -Be @(1)
-            }
-            @((Get-PETenant -Slug 'master' -DataRoot $script:Temp).Blueprints) | Should -BeNullOrEmpty
-            $second = @(& $script:Tool -MasterBlueprint 'prod' -DataRoot $script:Temp)
-            @($second | ForEach-Object Action | Sort-Object -Unique) | Should -Be @('Skipped')
-            @(Get-TestVersion -Name 'dev' -Root $script:Temp) | Should -Be @(1)
-        }
     }
 }
 

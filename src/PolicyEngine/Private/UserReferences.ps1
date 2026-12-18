@@ -108,50 +108,6 @@ function Resolve-PEUserReference
     return $copy
 }
 
-function New-PEUserIdResolver
-{
-    # A resolver for Resolve-PEUserReference: looks a user principal name up in a tenant with its Reader app (exactly one match on the
-    # part before the @, as DSC's own lookup does) and remembers the answers. It connects on first use; call Close() when done.
-    # Returns an object with the methods Resolve(upn) and Close().
-    [CmdletBinding()]
-    param
-    (
-        [string]$Tenant = 'master'
-    )
-
-    $resolver = [pscustomobject]@{ App = Get-PEReaderApp -Tenant $Tenant; Connected = $false; Cache = @{} }
-    $resolver | Add-Member -MemberType ScriptMethod -Name Resolve -Value {
-        param ([string]$UserPrincipalName)
-        $local = $UserPrincipalName.Split('@')[0]
-        if ($this.Cache.ContainsKey($local))
-        {
-            return $this.Cache[$local]
-        }
-        if (-not $this.Connected)
-        {
-            Connect-PEGraph -App $this.App
-            $this.Connected = $true
-        }
-        $escaped = [uri]::EscapeDataString("startswith(userPrincipalName,'$($local -replace "'", "''")@')")
-        $found = @((Invoke-PEGraphPage -Uri "https://graph.microsoft.com/v1.0/users?`$filter=$escaped&`$select=id").value)
-        $id = $null
-        if ($found.Count -eq 1)
-        {
-            $id = [string]$found[0].id
-        }
-        $this.Cache[$local] = $id
-        return $id
-    }
-    $resolver | Add-Member -MemberType ScriptMethod -Name Close -Value {
-        if ($this.Connected)
-        {
-            Disconnect-PEGraph
-            $this.Connected = $false
-        }
-    }
-    return $resolver
-}
-
 $script:PEOwnIdTypes = $null
 
 function Test-PEOwnIdType
@@ -202,46 +158,3 @@ function Resolve-PEOwnId
     return $copy
 }
 
-function New-PEOwnIdResolver
-{
-    # Looks the Id of an object up in a tenant by its type and key with DSC's own export of the type (Reader app, the whole type, once per type,
-    # remembered): the raw export still holds Id. Returns an object with the methods Resolve(type, key) and Close(); nothing is connected.
-    [CmdletBinding()]
-    param
-    (
-        [string]$Tenant = 'master'
-    )
-
-    $resolver = [pscustomobject]@{ Tenant = $Tenant; Maps = @{} }
-    $resolver | Add-Member -MemberType ScriptMethod -Name Resolve -Value {
-        param ([string]$ResourceType, [string]$Key)
-        if (-not $this.Maps.ContainsKey($ResourceType))
-        {
-            $map = @{}
-            $folder = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-ownid-' + [guid]::NewGuid().ToString('N'))
-            try
-            {
-                $path = Invoke-PEDeltaExportTool -Components @($ResourceType) -Filters @{} -OutputPath $folder -Tenant $this.Tenant
-                foreach ($raw in @(Read-PEExport -Path (Find-PEExportFile -Path ([string]@($path)[-1]))))
-                {
-                    if ([string]$raw.ResourceType -ine $ResourceType) { continue }
-                    $recordKey = Get-PEResourceKey -ResourceType $ResourceType -Properties $raw.Properties
-                    if ($recordKey -and $raw.Properties['Id'])
-                    {
-                        $map[(Get-PEMatchKey -ResourceType $ResourceType -Key $recordKey)] = [string]$raw.Properties['Id']
-                    }
-                }
-            }
-            finally
-            {
-                Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
-            }
-            $this.Maps[$ResourceType] = $map
-        }
-        $matchKey = Get-PEMatchKey -ResourceType $ResourceType -Key $Key
-        if ($this.Maps[$ResourceType].ContainsKey($matchKey)) { return $this.Maps[$ResourceType][$matchKey] }
-        return $null
-    }
-    $resolver | Add-Member -MemberType ScriptMethod -Name Close -Value { }
-    return $resolver
-}

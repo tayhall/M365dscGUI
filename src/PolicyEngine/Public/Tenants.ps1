@@ -91,25 +91,3 @@ function Set-PETenant
     return $entry
 }
 
-function Remove-PETenant
-{
-    [CmdletBinding()]
-    param
-    (
-        [Parameter(Mandatory)]
-        [string]$Slug,
-
-        [string]$DataRoot
-    )
-
-    if ($Slug -eq 'master')
-    {
-        throw 'The master tenant cannot be removed.'
-    }
-    $all = @(Get-PETenant -DataRoot $DataRoot)
-    $kept = @($all | Where-Object { $_.Slug -ne $Slug })
-    if ($kept.Count -ne $all.Count)
-    {
-        Write-PEJson -Path (Get-PETenantPath -DataRoot $DataRoot) -InputObject $kept
-    }
-}

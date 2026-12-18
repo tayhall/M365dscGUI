@@ -407,30 +407,6 @@ Describe 'New-PEOfflineConfig after uploads of only some workloads' -Tag 'Slow' 
         }
     }
 
-    It 'creates nothing of a type moved into the own blueprint that the kept workload''s check never read' {
-        $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-offcfg-' + [guid]::NewGuid())
-        try
-        {
-            # Entra and Exchange are uploaded and become the own blueprint; an Exchange sharing policy no upload holds is then moved
-            # from main into it (v2); then Entra alone is uploaded. Exchange is kept from a check that never read sharing policies.
-            New-MainBlueprint -Root $temp -Extra @([pscustomobject]@{ ResourceType = 'EXOSharingPolicy'; Key = 'Default Sharing Policy'; Workload = 'Exchange Online'; Properties = [ordered]@{ Name = 'Default Sharing Policy'; Enabled = $true; Ensure = 'Present' } })
-            Set-PETenant -Slug 'acme' -Offline -Blueprints @('main') -DataRoot $temp | Out-Null
-            New-PEUploadCheck -Tenant 'acme' -File @((& $script:File 'entra.ps1'), (& $script:File 'exchange.ps1')) -TenantDomain 'acme.example' -DataRoot $temp | Out-Null
-            Initialize-PETenantBlueprint -Slug 'acme' -MasterBlueprint 'main' -FromCheck -DataRoot $temp | Out-Null
-            Start-Sleep -Seconds 1
-            New-PEUploadCheck -Tenant 'acme' -File @((& $script:File 'entra.ps1'), (& $script:File 'exchange.ps1')) -DataRoot $temp | Out-Null
-            Move-PEBlueprintItem -From 'main' -To 'acme' -Item @([pscustomobject]@{ ResourceType = 'EXOSharingPolicy'; Key = 'Default Sharing Policy' }) -Reason 'wanted' -ExpectedVersion 1 -DataRoot $temp | Out-Null
-            Start-Sleep -Seconds 1
-            New-PEUploadCheck -Tenant 'acme' -File @((& $script:File 'entra.ps1')) -DataRoot $temp | Out-Null
-
-            $result = New-PEOfflineConfig -Tenant 'acme' -DataRoot $temp
-            $result.Changes | Should -Not -Match 'EXOSharingPolicy'
-            $result.Changes | Should -Not -Match 'Default Sharing Policy'
-            @($result.Manual | Where-Object ResourceType -EQ 'EXOSharingPolicy').Count | Should -Be 0
-        }
-        finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
-    }
-
     It 'removes nothing of a type the own blueprint has no records of, and lists those items in Manual' {
         $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-offcfg-' + [guid]::NewGuid())
         try

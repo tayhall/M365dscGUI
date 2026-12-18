@@ -35,26 +35,6 @@ function Get-PEWorkload
     return 'Other'
 }
 
-function Get-PEDefaultWorkload
-{
-    # Prefixes exported by a full check unless -Workloads says otherwise.
-    [CmdletBinding()]
-    [OutputType([string[]])]
-    param ()
-
-    return [string[]]@(Get-PEWorkloadDefinition | Where-Object { $_.Default } | ForEach-Object { $_.Prefix })
-}
-
-function Get-PEWorkloadPattern
-{
-    # Regular expression on a DSC resource name that selects every supported workload (the resources the apps are sized for).
-    [CmdletBinding()]
-    [OutputType([string])]
-    param ()
-
-    return '^(' + ((Get-PEWorkloadDefinition | ForEach-Object { $_.Prefix }) -join '|') + ')'
-}
-
 function Get-PEOwnProcessPrefix
 {
     # Prefixes of the workloads that must be exported in a process of their own (Data\Workloads.psd1, OwnProcess).

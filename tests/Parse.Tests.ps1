@@ -72,24 +72,6 @@ Describe 'Get-PEWorkload' {
     }
 }
 
-Describe 'Workloads (Data\Workloads.psd1)' {
-    It 'labels Security and Compliance and leaves it out of the default export' {
-        InModuleScope PolicyEngine {
-            Get-PEWorkload -ResourceType 'SCLabelPolicy' | Should -Be 'Security and Compliance'
-            Get-PEDefaultWorkload | Should -Be @('AAD', 'Intune', 'EXO', 'Teams')
-        }
-    }
-
-    It 'one pattern selects every supported workload, for the apps and the permission script' {
-        InModuleScope PolicyEngine {
-            $pattern = Get-PEWorkloadPattern
-            'SCLabelPolicy' | Should -Match $pattern
-            'AADGroup' | Should -Match $pattern
-            'SPOSite' | Should -Not -Match $pattern
-        }
-    }
-}
-
 Describe 'Read-PEExport with a UTF-8 byte order mark' {
     # Microsoft365DSC 2.26.1028.1 and later write export.ps1 as UTF-8 with a BOM.
     It 'reads the same records from a BOM copy as from a BOM-less copy' {

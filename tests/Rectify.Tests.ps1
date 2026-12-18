@@ -660,18 +660,6 @@ Describe 'ConvertTo-PEDscConfig' {
             @($names | Where-Object { $_ -like 'AADGroup-a-b*' }).Count | Should -Be 3
         }
 
-        It 'renders nested CIM instances, arrays, numbers and booleans, and omits nulls' {
-            $o = $script:Rendered['App One']
-            $o.Api.CIMInstance | Should -Be 'MSFT_MicrosoftGraphapiApplication'
-            $o.Api.Oauth2PermissionScopes[0].Value | Should -Be 'user_impersonation'
-            $o.Api.Oauth2PermissionScopes[0].IsEnabled | Should -BeTrue
-            @($o.IdentifierUris) | Should -Be @('api://one', "api://o'ne")
-            $o.IsFallbackPublicClient | Should -BeFalse
-            $o.Keys | Should -Not -Contain 'Description'
-            $equal = InModuleScope PolicyEngine -Parameters @{ A = $script:AppProps.Api; B = $o.Api } { param ($A, $B) Test-PEValueEqual -A $A -B $B }
-            $equal | Should -BeTrue
-        }
-
         It 'renders CIM instances read back from JSON (PSCustomObject)' {
             $script:Rendered['App Two'].Api.CIMInstance | Should -Be 'MSFT_MicrosoftGraphapiApplication'
         }
@@ -870,121 +858,6 @@ Describe 'ConvertTo-PEDscConfig' {
     }
 }
 
-Describe 'Save-PEAudit' -Tag 'Slow' {
-    BeforeAll {
-        $script:AuditPlan = @(
-            @(New-PERectifyPlan -Findings $script:Changed -Action Update @PlanArgs) +
-            @(New-PERectifyPlan -Findings $script:TargetOnly -Action Remove @PlanArgs -Decisions @(New-TestRemoveDecision -Key 'DevOnly'))
-        )
-        $script:Config = ConvertTo-PEDscConfig -Plan $script:AuditPlan -ConfigurationName 'Rectify' -Target Replica
-    }
-
-    BeforeEach {
-        $script:Temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-audit-' + [guid]::NewGuid())
-        New-Item -ItemType Directory -Path $script:Temp | Out-Null
-    }
-
-    AfterEach {
-        Remove-Item $script:Temp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-
-    It 'Save-PEAudit writes config, plan and user' {
-        $folder = Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User 'andrew' -DataRoot $script:Temp
-        Split-Path -Parent $folder | Should -Be (Join-Path $script:Temp 'audit')
-        Split-Path -Leaf $folder | Should -Match '^\d{8}-\d{9}$'
-        Get-Content (Join-Path $folder 'config.ps1') -Raw | Should -Be $script:Config
-        $who = Get-Content (Join-Path $folder 'who.txt') -Raw
-        $who | Should -Match 'User: andrew'
-        $who | Should -Match 'UTC: \d{4}-\d{2}-\d{2}T'
-        $plan = Get-Content (Join-Path $folder 'plan.json') -Raw | ConvertFrom-Json
-        $plan.User | Should -Be 'andrew'
-        $plan.Items.Count | Should -Be 2
-        $update = $plan.Items | Where-Object Action -eq 'Update'
-        $update.ResourceType | Should -Be 'AADGroup'
-        $update.Key | Should -Be 'Sales'
-        $update.Workload | Should -Be 'Entra ID'
-        $update.Kind | Should -Be 'Changed'
-        $update.ConfirmNotRenamed | Should -BeFalse
-        @($update.ChangedProperties) | Should -Be @('Description')
-        ($plan.Items | Where-Object Action -eq 'Remove').Kind | Should -Be 'TargetOnly'
-    }
-
-    It 'plan.json records the source state and blueprint identity of each item' {
-        $folder = Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User 'andrew' -DataRoot $script:Temp
-        $plan = Get-Content (Join-Path $folder 'plan.json') -Raw | ConvertFrom-Json -DateKind String
-        foreach ($entry in $plan.Items)
-        {
-            $entry.Source.ExportedAt | Should -Be '2026-10-21T10:00:00Z'
-            $entry.Source.TenantId | Should -Be 'dev.onmicrosoft.com'
-            $entry.Source.Source | Should -Be 'full check'
-            $entry.Source.BlueprintVersion | Should -Be 3
-            $entry.Source.BlueprintExportedAt | Should -Be '2026-10-20T08:00:00Z'
-        }
-    }
-
-    It 'config.ps1 starts with the UTF-8 BOM and ConfigSha256 is the hash of the file bytes' {
-        $folder = Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User 'andrew' -DataRoot $script:Temp
-        $plan = Get-Content (Join-Path $folder 'plan.json') -Raw | ConvertFrom-Json
-        $bytes = [System.IO.File]::ReadAllBytes((Join-Path $folder 'config.ps1'))
-        @($bytes[0..2]) | Should -Be @(0xEF, 0xBB, 0xBF)
-        $plan.ConfigSha256 | Should -Match '^[0-9A-F]{64}$'
-        [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)) | Should -Be $plan.ConfigSha256
-        (Get-FileHash -LiteralPath (Join-Path $folder 'config.ps1') -Algorithm SHA256).Hash | Should -Be $plan.ConfigSha256
-        $plan.Target | Should -Be 'Replica'
-        $plan.Configuration | Should -Be 'Rectify'
-    }
-
-    It 'refuses a config that was not generated from this plan' {
-        { Save-PEAudit -Plan $script:AuditPlan -Config "# other`n$($script:Config)" -User 'u' -DataRoot $script:Temp } | Should -Throw '*config was not generated from this plan*'
-        $oneChar = $script:Config.Replace("'Sales team'", "'Sales teaM'")
-        $oneChar | Should -Not -BeExactly $script:Config
-        { Save-PEAudit -Plan $script:AuditPlan -Config $oneChar -User 'u' -DataRoot $script:Temp } | Should -Throw '*config was not generated from this plan*'
-        # A config generated from plan A is refused with plan B, and accepted with plan A.
-        $planB = @(New-PERectifyPlan -Findings $script:Missing -Action Create @PlanArgs)
-        { Save-PEAudit -Plan $planB -Config $script:Config -User 'u' -DataRoot $script:Temp } | Should -Throw '*config was not generated from this plan*'
-        { Save-PEAudit -Plan @($script:AuditPlan[0]) -Config $script:Config -User 'u' -DataRoot $script:Temp } | Should -Throw '*config was not generated from this plan*'
-        Test-Path (Join-Path $script:Temp 'audit\*') | Should -BeFalse
-        Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User 'u' -DataRoot $script:Temp | Should -Exist
-    }
-
-    It 'plan.json carries no record, finding or difference values' {
-        $folder = Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User 'andrew' -DataRoot $script:Temp
-        $text = Get-Content (Join-Path $folder 'plan.json') -Raw
-        $text | Should -Not -Match 'Sales team'
-        $text | Should -Not -Match 'Built in Dev'
-        $text | Should -Not -Match '"(Finding|Record|Properties|Differences|BlueprintRecord|TargetRecord)"'
-    }
-
-    It 'a colliding timestamp gets a suffix and nothing is overwritten' {
-        Mock -ModuleName PolicyEngine Get-PEUtcNow { [datetime]::new(2026, 10, 21, 12, 0, 0, 123, [System.DateTimeKind]::Utc) }
-        $first = Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User 'one' -DataRoot $script:Temp
-        $second = Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User 'two' -DataRoot $script:Temp
-        Split-Path -Leaf $first | Should -Be '20261021-120000123'
-        Split-Path -Leaf $second | Should -Be '20261021-120000123-2'
-        Get-Content (Join-Path $first 'who.txt') -Raw | Should -Match 'User: one'
-        Get-Content (Join-Path $second 'who.txt') -Raw | Should -Match 'User: two'
-    }
-
-    It 'a failed write removes the folder it created and rethrows' {
-        Mock -ModuleName PolicyEngine Write-PETextNew { throw 'disk full' }
-        { Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User 'andrew' -DataRoot $script:Temp } | Should -Throw '*disk full*'
-        @(Get-ChildItem (Join-Path $script:Temp 'audit') -Force).Count | Should -Be 0
-    }
-
-    It 'refuses an empty plan, an empty config, an empty user and hand-built items' {
-        { Save-PEAudit -Plan @() -Config $script:Config -User 'u' -DataRoot $script:Temp } | Should -Throw '*empty*'
-        { Save-PEAudit -Plan $script:AuditPlan -Config ' ' -User 'u' -DataRoot $script:Temp } | Should -Throw '*empty*'
-        { Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User '' -DataRoot $script:Temp } | Should -Throw
-        { Save-PEAudit -Plan @($script:AuditPlan[0] | Select-Object *) -Config $script:Config -User 'u' -DataRoot $script:Temp } | Should -Throw '*not produced by New-PERectifyPlan*'
-        Test-Path (Join-Path $script:Temp 'audit\*') | Should -BeFalse
-    }
-
-    It 'flattens control characters in the user name' {
-        $folder = Save-PEAudit -Plan $script:AuditPlan -Config $script:Config -User "eve`nUTC: forged" -DataRoot $script:Temp
-        @(Get-Content (Join-Path $folder 'who.txt') | Where-Object { $_ -like 'UTC:*' }).Count | Should -Be 1
-    }
-}
-
 Describe 'Rendering limits and the value allowlist' {
     BeforeAll {
         function Test-Fragment
@@ -1108,75 +981,6 @@ Describe 'Rendering and audit use only the frozen snapshot' -Tag 'Slow' {
         $config | Should -Not -Match 'TAMPERED'
     }
 
-    It 'a ScriptProperty swapped in for Finding after validation has no effect on plan.json' {
-        $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-audit-' + [guid]::NewGuid())
-        try
-        {
-            $findings = @(Compare-PEState -Blueprint $script:Blueprint -Target $script:Target)
-            $item = @(New-PERectifyPlan -Findings @($findings | Where-Object Kind -eq 'Changed') -Action Update @PlanArgs)[0]
-            $config = ConvertTo-PEDscConfig -Plan @($item) -ConfigurationName 'C' -Target Replica
-            $global:PESwapReads = 0
-            $global:PESwapOriginal = $item.Finding
-            $global:PESwapTampered = [pscustomobject]@{ Kind = 'TAMPERED'; State = 'TAMPERED'; Hint = 'TAMPERED'; Differences = @([pscustomobject]@{ Property = 'TAMPERED' }) }
-            [void]$item.PSObject.Properties.Remove('Finding')
-            $item | Add-Member -MemberType ScriptProperty -Name Finding -Value {
-                $global:PESwapReads++
-                if ($global:PESwapReads -le 1) { $global:PESwapOriginal } else { $global:PESwapTampered }
-            }
-            $folder = Save-PEAudit -Plan @($item) -Config $config -User 'u' -DataRoot $temp
-            $global:PESwapReads | Should -Be 1
-            $text = Get-Content (Join-Path $folder 'plan.json') -Raw
-            $text | Should -Not -Match 'TAMPERED'
-            ($text | ConvertFrom-Json).Items[0].Kind | Should -Be 'Changed'
-        }
-        finally
-        {
-            Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    }
-}
-
-Describe 'Configuration registry' {
-    It 'keeps every plan that produced the same text' -Tag 'Slow' {
-        $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-audit-' + [guid]::NewGuid())
-        try
-        {
-            # Same records, different check states: the plans differ (SourceIdentity), the configuration text does not.
-            $otherTarget = New-TestState -Records $script:Target.Records -Meta @{ TenantId = 'dev.onmicrosoft.com'; ExportedAt = '2026-10-21T11:00:00Z' }
-            $planA = @(New-PERectifyPlan -Findings $script:Missing -Action Create @PlanArgs)
-            $planB = @(New-PERectifyPlan -Findings $script:Missing -Action Create -Source $otherTarget -Blueprint $script:Blueprint)
-            $configA = ConvertTo-PEDscConfig -Plan $planA -ConfigurationName 'Same' -Target Replica
-            $configB = ConvertTo-PEDscConfig -Plan $planB -ConfigurationName 'Same' -Target Replica
-            $configB | Should -BeExactly $configA
-            Save-PEAudit -Plan $planA -Config $configA -User 'a' -DataRoot $temp | Should -Exist
-            Save-PEAudit -Plan $planB -Config $configB -User 'b' -DataRoot $temp | Should -Exist
-        }
-        finally
-        {
-            Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    }
-
-    It 'keeps only the most recent 100 registrations' {
-        $result = InModuleScope PolicyEngine {
-            for ($i = 1; $i -le 101; $i++)
-            {
-                Register-PEDscConfig -Text "text $i" -PlanFingerprint "plan $i" -ConfigurationName 'C' -Target 'Replica'
-            }
-            [pscustomobject]@{
-                Limit  = $script:PEConfigRegistryLimit
-                First  = Get-PEDscConfigRegistration -Text 'text 1' -PlanFingerprint 'plan 1'
-                Second = Get-PEDscConfigRegistration -Text 'text 2' -PlanFingerprint 'plan 2'
-                Last   = Get-PEDscConfigRegistration -Text 'text 101' -PlanFingerprint 'plan 101'
-                Count  = $script:PEConfigRegistryOrder.Count
-            }
-        }
-        $result.Limit | Should -Be 100
-        $result.First | Should -BeNullOrEmpty
-        $result.Second | Should -Not -BeNullOrEmpty
-        $result.Last | Should -Not -BeNullOrEmpty
-        $result.Count | Should -Be 100
-    }
 }
 
 Describe 'Total configuration size' {
@@ -1268,31 +1072,6 @@ Describe 'Safety check outside resource blocks' -Tag 'Slow' {
             $text | Should -Not -BeExactly $script:Base
         }
         { Test-Variant -Text $text -Name $name } | Should -Throw
-    }
-}
-
-Describe 'Evicted configuration registrations' -Tag 'Slow' {
-    It 'Save-PEAudit says the registration may have been evicted, and a regenerated config is accepted' {
-        $temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-audit-' + [guid]::NewGuid())
-        try
-        {
-            $plan = @(New-PERectifyPlan -Findings $script:Missing -Action Create @PlanArgs)
-            $config = ConvertTo-PEDscConfig -Plan $plan -ConfigurationName 'Evict' -Target Replica
-            InModuleScope PolicyEngine {
-                for ($i = 1; $i -le $script:PEConfigRegistryLimit; $i++)
-                {
-                    Register-PEDscConfig -Text "filler $i" -PlanFingerprint "plan $i" -ConfigurationName 'C' -Target 'Replica'
-                }
-            }
-            { Save-PEAudit -Plan $plan -Config $config -User 'u' -DataRoot $temp } | Should -Throw '*evicted after 100 newer configs*regenerate*'
-            $again = ConvertTo-PEDscConfig -Plan $plan -ConfigurationName 'Evict' -Target Replica
-            $again | Should -BeExactly $config
-            Save-PEAudit -Plan $plan -Config $again -User 'u' -DataRoot $temp | Should -Exist
-        }
-        finally
-        {
-            Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
-        }
     }
 }
 

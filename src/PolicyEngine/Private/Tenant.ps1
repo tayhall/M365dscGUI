@@ -15,35 +15,6 @@ function Get-PETenantPath
     return Join-Path (Get-PEDataRoot -Override $DataRoot) 'tenants.json'
 }
 
-function Get-PETenantApp
-{
-    # The Reader or Writer app of a tenant (ApplicationId, TenantId, Thumbprint), read from its app file. Throws when the
-    # file is missing or incomplete. Nothing else from the file is passed on.
-    [CmdletBinding()]
-    param
-    (
-        [Parameter(Mandatory)]
-        [ValidateSet('Reader', 'Writer')]
-        [string]$Role,
-
-        [string]$Tenant = 'master'
-    )
-
-    $path = Get-PEAppInfoPath -Role $Role -Tenant $Tenant
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf))
-    {
-        throw "$Role app details for tenant '$Tenant' not found at $path. Connect the tenant first (tools\New-PETenantApps.ps1, or the Tenants page of the GUI)."
-    }
-    $info = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-    foreach ($name in 'ApplicationId', 'TenantId', 'Thumbprint')
-    {
-        if ([string]::IsNullOrWhiteSpace([string]$info.$name))
-        {
-            throw "$Role app details at $path have no $name."
-        }
-    }
-    [pscustomobject]@{ ApplicationId = [string]$info.ApplicationId; TenantId = [string]$info.TenantId; Thumbprint = [string]$info.Thumbprint }
-}
 function Test-PETenantAppConnection
 {
     # Signs in with an app (certificate auth) and reads the organisation, to prove a registration works; throws with the
@@ -171,27 +142,3 @@ function Convert-PEPermissionToRead
     [pscustomobject]@{ Permissions = $unique; Narrowed = $narrowed; Remaining = @($remaining | Sort-Object -Unique) }
 }
 
-function Get-PETenantBlueprint
-{
-    # The blueprints a tenant follows, master blueprint first; the last one is the tenant's own. A tenant with no stored
-    # list follows the master blueprint alone.
-    [CmdletBinding()]
-    [OutputType([string[]])]
-    param
-    (
-        [Parameter(Mandatory)]
-        [string]$Tenant,
-
-        [Parameter(Mandatory)]
-        [string]$MasterBlueprint,
-
-        [string]$DataRoot
-    )
-
-    $stored = @(Get-PETenant -Slug $Tenant -DataRoot $DataRoot).Blueprints | Where-Object { $_ }
-    if (@($stored).Count -eq 0)
-    {
-        return @($MasterBlueprint)
-    }
-    return @($stored)
-}

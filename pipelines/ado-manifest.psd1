@@ -16,7 +16,6 @@
         'tools\Install-M365DscDependencies.ps1'
         'tools\Invoke-PEApprovedBuild.ps1'
         'tools\Invoke-PEDscResource.ps1'
-        'tools\Invoke-PELcm.ps1'
         'tools\Invoke-PEPipelineCompare.ps1'
         'tools\Invoke-PETenantChanges.ps1'
         'tools\Invoke-PETests.ps1'
@@ -68,7 +67,6 @@
         'src\PolicyEngine\Public\Invoke-PEExportComparison.ps1'
         'src\PolicyEngine\Public\Invoke-PELoggedCommand.ps1'
         'src\PolicyEngine\Public\MofResourceId.ps1'
-        'src\PolicyEngine\Public\Move-PEBlueprintItem.ps1'
         'src\PolicyEngine\Public\New-PEApprovedConfig.ps1'
         'src\PolicyEngine\Public\New-PEDriftReportHtml.ps1'
         'src\PolicyEngine\Public\New-PEOfflineConfig.ps1'
@@ -78,9 +76,7 @@
         'src\PolicyEngine\Public\Tenants.ps1'
     )
 
-    # Tests of the kept code. Left out because they test code the ADO repo does not carry: Delta (Export-PEDelta), ModuleGuard
-    # (Get-PEModuleStatus), PropertyExclusion (Get-PEStatus), RevertBlocked (the GUI), StateFromExport (Invoke-PEFullCheck),
-    # UserReferences (the Reader-app lookup in Graph.ps1).
+    # Tests of the kept code.
     Tests = @(
         'tests\ApprovedBuild.Tests.ps1'
         'tests\ApprovedConfig.Tests.ps1'
@@ -106,7 +102,6 @@
         'tests\MofResourceId.Tests.ps1'
         'tests\Normalize.Tests.ps1'
         'tests\OfflineConfig.Tests.ps1'
-        'tests\OwnId.Tests.ps1'
         'tests\Parse.Tests.ps1'
         'tests\PipelineApplyResult.Tests.ps1'
         'tests\PipelineApprovalHelpers.Tests.ps1'
@@ -125,6 +120,5 @@
 
     # Left out of the Data folder (used only by the standards workflow).
     ExcludeData = @(
-        'src\PolicyEngine\Data\StandardSources.psd1'
     )
 }

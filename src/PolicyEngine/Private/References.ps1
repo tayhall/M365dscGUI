@@ -119,19 +119,3 @@ function Resolve-PEReferenceGuid
     }
 }
 
-function Get-PEGuidParentType
-{
-    # The parent types whose Ids are needed to resolve the GUID references (ResolveGuid) of a resource type.
-    [CmdletBinding()]
-    param
-    (
-        [Parameter(Mandatory)]
-        [string]$ResourceType
-    )
-
-    $map = Get-PEReferenceMap
-    if ($map.ContainsKey($ResourceType))
-    {
-        @($map[$ResourceType] | Where-Object { $_.ResolveGuid } | ForEach-Object { [string]$_.ParentType } | Sort-Object -Unique)
-    }
-}

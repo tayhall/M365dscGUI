@@ -47,31 +47,6 @@ $script:PEConfigEvicted = [System.Collections.Generic.HashSet[string]]::new([Sys
 # (a non-ASCII character costs about 14 characters of output, so many long values can reach gigabytes of parser memory).
 $script:PEMaxConfigLength = 8MB
 
-function Test-PEDscConfigEvicted
-{
-    # True when a registration of this exact text was evicted by the registry limit.
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param
-    (
-        [Parameter(Mandatory)]
-        [string]$Text
-    )
-
-    $hash = Get-PETextSha256 -Bytes ([System.Text.UTF8Encoding]::new($false).GetBytes($Text))
-    return $script:PEConfigEvicted.Contains($hash)
-}
-
-function Get-PEUtcNow
-{
-    # The clock, as a function so tests can mock it.
-    [CmdletBinding()]
-    [OutputType([datetime])]
-    param ()
-
-    return [datetime]::UtcNow
-}
-
 function Get-PETextSha256
 {
     # Upper-case hex SHA-256 of a byte array.
@@ -467,35 +442,6 @@ function Register-PEDscConfig
             }
         }
     }
-}
-
-function Get-PEDscConfigRegistration
-{
-    # The most recent registration of a configuration text generated from exactly this plan, or $null.
-    [CmdletBinding()]
-    param
-    (
-        [Parameter(Mandatory)]
-        [string]$Text,
-
-        [Parameter(Mandatory)]
-        [string]$PlanFingerprint
-    )
-
-    $hash = Get-PETextSha256 -Bytes ([System.Text.UTF8Encoding]::new($false).GetBytes($Text))
-    $list = $null
-    if (-not $script:PEConfigRegistry.TryGetValue($hash, [ref]$list))
-    {
-        return $null
-    }
-    for ($i = $list.Count - 1; $i -ge 0; $i--)
-    {
-        if ($list[$i].Plan -ceq $PlanFingerprint)
-        {
-            return $list[$i]
-        }
-    }
-    return $null
 }
 
 function Assert-PEDscValueAst
@@ -1156,16 +1102,3 @@ function Get-PEDscInstanceName
     return $name
 }
 
-function ConvertTo-PEAuditText
-{
-    # One line of plain text: control characters (including line and paragraph separators) become spaces.
-    [CmdletBinding()]
-    [OutputType([string])]
-    param
-    (
-        [AllowNull()]
-        [string]$Text
-    )
-
-    return ([string]$Text) -replace '[\x00-\x1F\x7F\u0085\u2028\u2029]', ' '
-}

@@ -86,21 +86,6 @@ Describe 'Decisions store' {
         { Set-PEDecision -Kind Unmanaged -ResourceType 'T' -Key 'k' -Reason '' -DataRoot $script:Temp } | Should -Throw
     }
 
-    It 'Remove-PEDecision deletes only the matching decision' {
-        Set-PEDecision -Kind Unmanaged -ResourceType 'T' -Key 'k1' -Reason 'r' -DataRoot $script:Temp | Out-Null
-        Set-PEDecision -Kind Unmanaged -ResourceType 'T' -Key 'k2' -Reason 'r' -DataRoot $script:Temp | Out-Null
-        Set-PEDecision -Kind Remove -ResourceType 'T' -Key 'k1' -Reason 'r' -DataRoot $script:Temp | Out-Null
-        Remove-PEDecision -Kind Unmanaged -ResourceType 't' -Key 'K1' -DataRoot $script:Temp
-        $got = @(Get-PEDecision -DataRoot $script:Temp)
-        $got.Count | Should -Be 2
-        ($got | Where-Object { $_.Kind -eq 'Unmanaged' }).Key | Should -Be 'k2'
-        ($got | Where-Object { $_.Kind -eq 'Remove' }).Key | Should -Be 'k1'
-    }
-
-    It 'Remove-PEDecision on a missing decision does not throw' {
-        { Remove-PEDecision -Kind Unmanaged -ResourceType 'T' -Key 'nope' -DataRoot $script:Temp } | Should -Not -Throw
-    }
-
     It 'every decision records a timestamp and reason' {
         Set-PEDecision -Kind Unmanaged -ResourceType 'T' -Key 'k' -Reason 'because' -DataRoot $script:Temp | Out-Null
         $all = @(Get-PEDecision -DataRoot $script:Temp)
@@ -146,12 +131,4 @@ Describe 'PropertyExcluded decisions' {
         @(Get-PEDecision -Kind PropertyExcluded -Tenant 'other' -DataRoot $script:Temp).Count | Should -Be 0
     }
 
-    It 'Remove-PEDecision with a key removes only the item-level one' {
-        Set-PEDecision -Kind PropertyExcluded -ResourceType 'SCDLPCompliancePolicy' -Property 'Priority' -Tenant 'contoso' -Reason 'a' -DataRoot $script:Temp | Out-Null
-        Set-PEDecision -Kind PropertyExcluded -ResourceType 'SCDLPCompliancePolicy' -Property 'Priority' -Tenant 'contoso' -Key 'GDPR' -Reason 'b' -DataRoot $script:Temp | Out-Null
-        Remove-PEDecision -Kind PropertyExcluded -ResourceType 'SCDLPCompliancePolicy' -Property 'Priority' -Tenant 'contoso' -Key 'GDPR' -DataRoot $script:Temp
-        $left = @(Get-PEDecision -Kind PropertyExcluded -DataRoot $script:Temp)
-        $left.Count | Should -Be 1
-        $left[0].Key | Should -BeNullOrEmpty
-    }
 }

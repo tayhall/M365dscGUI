@@ -169,22 +169,6 @@ function ConvertTo-PEMemberDictionary
     return $result
 }
 
-function Test-PEValueEqual
-{
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param
-    (
-        [AllowNull()]
-        $A,
-
-        [AllowNull()]
-        $B
-    )
-
-    return (ConvertTo-PECanonicalValue $A) -ceq (ConvertTo-PECanonicalValue $B)
-}
-
 function Get-PEPropertyBag
 {
     # A record's Properties as a case-insensitive IDictionary (a PSCustomObject from JSON is converted).

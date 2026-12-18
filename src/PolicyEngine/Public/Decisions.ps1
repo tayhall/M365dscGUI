@@ -140,34 +140,3 @@ function Get-PEDecision
     return @($list)
 }
 
-function Remove-PEDecision
-{
-    [CmdletBinding()]
-    param
-    (
-        [Parameter(Mandatory)]
-        [ValidateSet('Unmanaged', 'Noise', 'Remove', 'PropertyExcluded', 'RiskAccepted')]
-        [string]$Kind,
-
-        [Parameter(Mandatory)]
-        [string]$ResourceType,
-
-        [string]$Key,
-
-        [string]$Property,
-
-        [string]$Tenant,
-
-        [string]$DataRoot
-    )
-
-    $path = Get-PEDecisionPath -DataRoot $DataRoot
-    $list = Read-PEDecisionList -Path $path
-    $kept = @($list | Where-Object {
-            -not (Test-PEDecisionMatch -Decision $_ -Kind $Kind -ResourceType $ResourceType -Key $Key -Property $Property -Tenant $Tenant)
-        })
-    if ($kept.Count -ne @($list).Count)
-    {
-        Write-PEJson -Path $path -InputObject $kept
-    }
-}

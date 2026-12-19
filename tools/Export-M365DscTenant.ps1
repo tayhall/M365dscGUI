@@ -131,16 +131,16 @@ if ($partComponents.Count -gt 0)
     $null = & (Get-Module PolicyEngine) { param ($path) Remove-PEExportPart -PartPath $path } $partPath
 }
 
-# export.json: the same export as a State (records, NotChecked, Meta) for other tools, so they need not parse export.ps1.
-# Built by the same code a check uses, so ignored properties (ids, credentials) are already removed. A failure here must
-# not fail the export itself.
+# export.json: the raw export as JSON (DSC's own parse of export.ps1, plus Meta and NotChecked), for other tools, so they need
+# not parse export.ps1. Nothing is stripped or derived: ids and every other property are as DSC exported them. A failure here
+# must not fail the export itself.
 try
 {
     & (Get-Module PolicyEngine) {
-        param ($path, $tenantId)
-        $state = New-PEStateFromExport -Path $path -TenantId $tenantId
-        Write-PEJson -Path (Join-Path $path 'export.json') -InputObject $state
-    } $OutputPath $app.TenantId
+        param ($path, $tenantId, $moduleVersion)
+        $raw = New-PERawExport -Path $path -TenantId $tenantId -ModuleVersion $moduleVersion
+        Write-PEJson -Path (Join-Path $path 'export.json') -InputObject $raw
+    } $OutputPath $app.TenantId $ModuleVersion
     "Wrote export.json"
 }
 catch

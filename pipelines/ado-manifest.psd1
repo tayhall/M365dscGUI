@@ -47,6 +47,7 @@
         'src\PolicyEngine\Private\NoiseRules.ps1'
         'src\PolicyEngine\Private\Progress.ps1'
         'src\PolicyEngine\Private\Parse.ps1'
+        'src\PolicyEngine\Private\RawExport.ps1'
         'src\PolicyEngine\Private\Rectify.ps1'
         'src\PolicyEngine\Private\RectifyPlanSafe.ps1'
         'src\PolicyEngine\Private\References.ps1'

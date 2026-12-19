@@ -43,7 +43,6 @@ resources:
     - repository: dscthreat
       type: git
       name: '__DSCTHREAT_REPO__'
-      ref: refs/heads/main
 
 variables:
   __POOL_VARIABLE_TENANT__
@@ -55,20 +54,22 @@ jobs:
     pool:
       __POOL_REF__
     steps:
+      # Two checkouts: each repo gets its own folder under s/ (self would otherwise land in s/<repo name>).
       - checkout: self
+        path: s/self
       - checkout: dscthreat
         path: s/dscthreat
 
       # Finds the export pipelines by name, then the latest successful export of the chosen tenant that still has its artifact.
       - pwsh: |
-          & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-ExportPipelineIds.ps1' `
+          & '$(Pipeline.Workspace)/s/self/__REPO_FOLDER__/pipelines/scripts/Resolve-ExportPipelineIds.ps1' `
               -PreProdName '__EXPORT_PREPROD_PIPELINE__' -DevName '__EXPORT_DEV_PIPELINE__' __PROD_LOOKUP_ARGS__ -Require $env:PE_TENANT
         displayName: Find the export pipelines
         env:
           PE_TENANT: ${{ parameters.tenant }}
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
       - pwsh: |
-          & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-TenantExports.ps1' `
+          & '$(Pipeline.Workspace)/s/self/__REPO_FOLDER__/pipelines/scripts/Resolve-TenantExports.ps1' `
               -Tenant $env:PE_TENANT -TenantMap $env:PE_TENANT_MAP -Workload $env:PE_WORKLOAD -ExportVersion latest -NoPrevious -VariablePrefix 'EXP_' -SetVariables
         displayName: Find the latest export
         env:

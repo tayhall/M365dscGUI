@@ -490,6 +490,18 @@ Describe 'New-PipelineYaml.ps1 Security-Check' {
         @(Get-ChildItem $without -Filter *.yaml | ForEach-Object Name) | Should -Be @($namesWith | Where-Object { $_ -ne 'Security-Check.yaml' })
     }
 
+    It 'puts this repo in its own folder beside dscthreat, and runs its scripts from there (two checkouts move self under the workspace s folder)' {
+        $text = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ DscThreatRepo = 'dscthreat' })) 'Security-Check.yaml') -Raw
+        $text | Should -Match '(?s)- checkout: self\s+path: s/self'
+        $text | Should -Not -Match '\$\(Build\.SourcesDirectory\)'
+        $text | Should -Match '\$\(Pipeline\.Workspace\)/s/self/'
+    }
+
+    It 'takes the default branch of the dscthreat repository instead of naming one' {
+        $text = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ DscThreatRepo = 'dscthreat' })) 'Security-Check.yaml') -Raw
+        $text | Should -Not -Match 'refs/heads/'
+    }
+
     It 'fills every token, names the dscthreat repository and defaults to report-only on export.json' {
         $text = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ DscThreatRepo = 'my dscthreat' })) 'Security-Check.yaml') -Raw
         $text | Should -Not -Match '__[A-Z][A-Z_]*__'

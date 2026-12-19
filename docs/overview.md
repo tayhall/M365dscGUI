@@ -10,6 +10,7 @@ Microsoft365DSC exports a tenant and applies a configuration to it. This repo ad
 2. **Compare** two exports (any tenant to any tenant) and build the **drift report** (`drift-report.html`), where items are picked into an approved list (`approvals/*.json`).
 3. **Apply** the approved list: one run, a **Test** stage (builds the MOFs, tests every resource, writes the plan to the run's Summary tab) then an **Apply** stage behind the environment approval, which refuses to run unless its items equal the Test stage's plan.
 4. **Tenant changes**: what changed in one tenant between two of its own exports, with a revert and a promote configuration.
+5. **Security check** (optional): a read-only gap report over the raw `export.json` of a tenant's latest export, run by the separate `dscthreat` project (Rego rules, report-only by default). See `pipelines/README.md`.
 
 ## Folder structure
 
@@ -26,7 +27,7 @@ Secrets and certificates live outside the repo, in `~\.m365dsc-policy\` and Key 
 
 ## Tools
 
-- `Export-M365DscTenant`: exports a tenant through DSC (the Export pipelines).
+- `Export-M365DscTenant`: exports a tenant through DSC (the Export pipelines). Next to `export.ps1` it writes `export.json`, the same export as raw JSON (`New-PERawExport`: DSC's own parse, `Meta`, `NotChecked`; nothing stripped or derived), for other tools such as dscthreat.
 - `Invoke-PEPipelineCompare`: compares two exports and builds the report and the MOFs (the Compare pipeline); `Invoke-PETenantChanges`: the same for one tenant's two exports; `New-PEDriftReport`: the report page.
 - `Invoke-PEApprovedBuild`: builds the MOFs for exactly the approved items, behind its guards.
 - `Invoke-PEDscResource`: tests or applies a compiled MOF in PowerShell 7 with `Invoke-DscResource` (no LCM, no Windows PowerShell 5.1, no WinRM). `PEMof.ps1` reads the MOF.

@@ -124,6 +124,12 @@ compare pipeline, so the report shows only the tenant's own changes, not differe
   from `Tenant-Changes.yaml`, named as `TenantChangesPipeline` (default `M365DSC - Tenant changes`).
 - **Prod** is not offered yet: it has no config file or export pipeline. Adding it is one more value of `tenant` and one more entry of the tenant map in `Tenant-Changes.yaml.template`.
 
+## Security check (`Security-Check.yaml`, optional): gaps in the latest export
+A read-only, Maester/Checkov-style report over one tenant's **latest export**. The rules are in the separate `dscthreat` project (Rego, run with OPA); this pipeline only finds the export and runs it. Set `DscThreatRepo` (the name of the ADO repository that holds dscthreat) in `pipeline.settings.psd1` and generate the YAML; without the setting the pipeline is not written. Queue it by hand: `tenant`, `workload` (the export series, Full by default), `failOn` (default **None**: it reports gaps and never fails the run for them; set a severity to make it a gate), `exportFileName` (default `export.json`) and an optional `exceptionsFile` inside the dscthreat repo.
+- **Input.** The raw `export.json` in the export artifact: every record as DSC exported it, plus `Meta.ExportedTypes` (what the run read) and `NotChecked` (what it could not). A rule whose types were not all read is *not assessed*, never a pass. An export from before this file existed has no `Meta.ExportedTypes`; the run stops and says to re-export.
+- **Output.** The `SecurityReport` artifact (`report.md`, `report.html`, `findings.json`, `junit.xml`), `report.md` on the build summary and every rule in the Tests tab.
+- **No sign-in.** It reads artifacts only: no service connection, no Key Vault, no certificate. It checks out two repositories (this one for the scripts, dscthreat); on the first run check the folder names ADO gives them (`__REPO_FOLDER__` in the generated YAML).
+
 ## Bumping the DSC pins
 `Bump-Dsc-Pin.yaml` (`pipelines\scripts\Update-DscPin.ps1`) moves the Microsoft365DSC version pinned in `src\PolicyEngine\Data\Versions.psd1`, the one file every pipeline,
 tool and the module install from. It checks the versions, edits only the value on the pin line (comments, the other pin and the line endings stay),

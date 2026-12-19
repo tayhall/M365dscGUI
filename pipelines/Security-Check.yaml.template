@@ -1,0 +1,115 @@
+# Security check of one tenant's latest raw export.json (dscthreat). Generated into Security-Check.yaml by scripts/New-PipelineYaml.ps1 when
+# the DscThreatRepo setting is set. Read-only: it reads the export artifact, signs in to nothing and needs no service connection. Exit code 1
+# of the check (a finding at or above failOn) fails the run; findings below it end the run "Succeeded with issues". The default failOn is
+# None: the run reports gaps and never fails for them. The report is published even when the check fails.
+name: 'Security-Check ${{ parameters.tenant }} ${{ parameters.workload }} $(Rev:r)'
+
+trigger: none
+
+parameters:
+  - name: tenant
+    displayName: 'Tenant whose latest export is checked'
+    type: string
+    default: Dev
+    values:
+      __TENANT_CHOICES__
+  - name: workload
+    displayName: 'Export series: Full (every default workload) or one workload'
+    type: string
+    default: Full
+    values:
+      __WORKLOAD_CHOICES__
+  - name: failOn
+    displayName: 'Fail the run for findings of this severity or higher'
+    type: string
+    default: None
+    values:
+      - None
+      - Critical
+      - High
+      - Medium
+      - Low
+  - name: exportFileName
+    displayName: 'Name of the raw JSON export inside the export artifact (see docs/input-contract.md of dscthreat)'
+    type: string
+    default: export.json
+  - name: exceptionsFile
+    displayName: 'Optional path of an exceptions.json inside the dscthreat repo (accepted findings); empty = none'
+    type: string
+    default: ''
+
+resources:
+  repositories:
+    - repository: dscthreat
+      type: git
+      name: '__DSCTHREAT_REPO__'
+      ref: refs/heads/main
+
+variables:
+  __POOL_VARIABLE_TENANT__
+
+jobs:
+  - job: SecurityCheck
+    timeoutInMinutes: 60
+    # The pool of the chosen tenant (needs pwsh 7.6+), or the Microsoft-hosted image when VmImage is set.
+    pool:
+      __POOL_REF__
+    steps:
+      - checkout: self
+      - checkout: dscthreat
+        path: s/dscthreat
+
+      # Finds the export pipelines by name, then the latest successful export of the chosen tenant that still has its artifact.
+      - pwsh: |
+          & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-ExportPipelineIds.ps1' `
+              -PreProdName '__EXPORT_PREPROD_PIPELINE__' -DevName '__EXPORT_DEV_PIPELINE__' __PROD_LOOKUP_ARGS__ -Require $env:PE_TENANT
+        displayName: Find the export pipelines
+        env:
+          PE_TENANT: ${{ parameters.tenant }}
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+      - pwsh: |
+          & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-TenantExports.ps1' `
+              -Tenant $env:PE_TENANT -TenantMap $env:PE_TENANT_MAP -Workload $env:PE_WORKLOAD -ExportVersion latest -NoPrevious -VariablePrefix 'EXP_' -SetVariables
+        displayName: Find the latest export
+        env:
+          PE_TENANT: ${{ parameters.tenant }}
+          PE_WORKLOAD: ${{ parameters.workload }}
+          PE_TENANT_MAP: '$(EXPORT_TENANT_MAP)'
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+      - task: DownloadPipelineArtifact@2
+        displayName: Download the export
+        inputs:
+          buildType: 'specific'
+          project: '$(System.TeamProjectId)'
+          definition: '$(EXP_DEFINITION_ID)'
+          buildVersionToDownload: 'specific'
+          pipelineId: '$(EXP_RUN)'
+          artifactName: '$(EXP_ARTIFACT_NAME)'
+          targetPath: '$(Pipeline.Workspace)/export'
+
+      - pwsh: |
+          $exceptions = @{}
+          if ($env:PE_EXCEPTIONS) { $exceptions.Exceptions = Join-Path '$(Pipeline.Workspace)/s/dscthreat' $env:PE_EXCEPTIONS }
+          & '$(Pipeline.Workspace)/s/dscthreat/runner/Invoke-DscThreat.ps1' `
+              -Path (Join-Path '$(Pipeline.Workspace)/export' $env:PE_EXPORT_FILE) `
+              -OutDir '$(Build.ArtifactStagingDirectory)/SecurityReport' -FailOn $env:PE_FAIL_ON @exceptions
+          exit $LASTEXITCODE
+        displayName: Check the export against the security rules
+        env:
+          PE_EXPORT_FILE: ${{ parameters.exportFileName }}
+          PE_FAIL_ON: ${{ parameters.failOn }}
+          PE_EXCEPTIONS: ${{ parameters.exceptionsFile }}
+
+      - task: PublishTestResults@2
+        displayName: Publish rule results to the Tests tab
+        condition: succeededOrFailed()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: '$(Build.ArtifactStagingDirectory)/SecurityReport/junit.xml'
+          testRunTitle: 'Security check ${{ parameters.tenant }}'
+          failTaskOnFailedTests: false
+
+      - publish: $(Build.ArtifactStagingDirectory)/SecurityReport
+        artifact: SecurityReport
+        condition: succeededOrFailed()

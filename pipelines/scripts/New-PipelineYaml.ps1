@@ -45,6 +45,8 @@ $tokens = [ordered]@{
     DevBranch               = '__DEV_BRANCH__'
     PreProdBranch           = '__PREPROD_BRANCH__'
     ProdBranch              = '__PROD_BRANCH__'
+    # Optional: the ADO repository that holds dscthreat. Setting it turns on Security-Check.yaml.
+    DscThreatRepo           = '__DSCTHREAT_REPO__'
 }
 $defaults = @{
     RepoFolder            = 'M365dscGUI'
@@ -102,6 +104,7 @@ $problems = @()
 foreach ($name in $tokens.Keys)
 {
     if ($name -in 'ProdServiceConnection', 'ExportProdPipeline', 'ProdEnvironment' -and -not $prodEnabled) { continue }
+    if ($name -eq 'DscThreatRepo' -and -not $settings.ContainsKey($name)) { continue }
     # The tenant pools fall back to Pool.
     if ($name -in 'PreProdPool', 'ProdPool' -and -not ($settings.ContainsKey($name) -and -not [string]::IsNullOrWhiteSpace([string]$settings[$name]))) { $settings[$name] = [string]$settings['Pool'] }
     # The per-target branches fall back to DefaultBranch.
@@ -114,6 +117,8 @@ foreach ($name in $tokens.Keys)
     if ($name -eq 'RepoFolder' -and $value -cnotmatch '\A(\.|[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)\z') { $problems += "$name must be a folder path such as M365dscGUI or tools/M365dscGUI (forward slashes), or . for the repo root"; continue }
     # The branch is a plain branch name (it ends up in a command line).
     if ($name -in 'DefaultBranch', 'DevBranch', 'PreProdBranch', 'ProdBranch' -and $value -cnotmatch '\A[A-Za-z0-9._/-]{1,100}\z') { $problems += "$name must be a branch name such as main"; continue }
+    # The name of an ADO repository: letters, digits, dot, dash, underscore and space (it ends up in a YAML string).
+    if ($name -eq 'DscThreatRepo' -and $value -cnotmatch '\A[A-Za-z0-9._ -]{1,100}\z') { $problems += "$name must be the name of an Azure DevOps repository (letters, digits, dot, dash, underscore, space)"; continue }
     # The value goes inside a single-quoted YAML string.
     $values[$name] = $value -replace "'", "''"
 }
@@ -180,6 +185,8 @@ foreach ($file in $sources)
 {
     # Export-Prod is written only when Prod is set up.
     if ($file.Name -eq 'Export-Prod.yaml.template' -and -not $prodEnabled) { continue }
+    # Security-Check is written only when the dscthreat repository is named.
+    if ($file.Name -eq 'Security-Check.yaml.template' -and -not $values.ContainsKey('DscThreatRepo')) { continue }
     # One output per target for the approved apply (Apply-Approved-Dev.yaml, ...); every other template gives one file.
     $outputs = if ($file.Name -eq 'Apply-Approved.yaml.template')
     {

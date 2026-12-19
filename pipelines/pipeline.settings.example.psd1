@@ -33,4 +33,7 @@
     # DevBranch     = 'develop'
     # PreProdBranch = 'preprod'
     # ProdBranch    = 'main'
+    # Optional: the Azure DevOps repository that holds dscthreat (a read-only security check of the latest export). Setting it writes
+    # Security-Check.yaml, which needs no service connection. Left out, that pipeline is not generated.
+    # DscThreatRepo = 'dscthreat'
 }

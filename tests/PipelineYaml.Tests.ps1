@@ -479,3 +479,41 @@ Describe 'the export pipelines allow a long export' {
         }
     }
 }
+
+Describe 'New-PipelineYaml.ps1 Security-Check' {
+    It 'writes Security-Check.yaml only when DscThreatRepo is set, and every other pipeline either way' {
+        $without = New-Yaml (New-Settings)
+        $with = New-Yaml (New-Settings -Extra @{ DscThreatRepo = 'dscthreat' })
+        @(Get-ChildItem $without -Filter *.yaml | ForEach-Object Name) | Should -Not -Contain 'Security-Check.yaml'
+        $namesWith = @(Get-ChildItem $with -Filter *.yaml | ForEach-Object Name)
+        $namesWith | Should -Contain 'Security-Check.yaml'
+        @(Get-ChildItem $without -Filter *.yaml | ForEach-Object Name) | Should -Be @($namesWith | Where-Object { $_ -ne 'Security-Check.yaml' })
+    }
+
+    It 'fills every token, names the dscthreat repository and defaults to report-only on export.json' {
+        $text = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ DscThreatRepo = 'my dscthreat' })) 'Security-Check.yaml') -Raw
+        $text | Should -Not -Match '__[A-Z][A-Z_]*__'
+        $text | Should -Match "(?s)repository: dscthreat\s+type: git\s+name: 'my dscthreat'"
+        $text | Should -Match "(?s)name: exportFileName.*?default: export\.json"
+        $text | Should -Match "(?s)name: failOn.*?default: None"
+    }
+
+    It 'offers Prod only when Prod is set up' {
+        $without = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ DscThreatRepo = 'dscthreat' })) 'Security-Check.yaml') -Raw
+        $with = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ DscThreatRepo = 'dscthreat'; ProdServiceConnection = 'sc-prod' })) 'Security-Check.yaml') -Raw
+        $without | Should -Not -Match '- Prod'
+        $with | Should -Match '- Prod'
+    }
+
+    It 'rejects a DscThreatRepo with a double quote or a line break' {
+        foreach ($bad in 'a"b', "a`nb", 'a;b') {
+            { New-Yaml (New-Settings -Extra @{ DscThreatRepo = $bad }) } | Should -Throw '*DscThreatRepo must be*'
+        }
+    }
+
+    It 'uses the Microsoft-hosted image when VmImage is set, like the other pipelines' {
+        $text = Get-Content (Join-Path (New-Yaml (New-Settings -Without Pool -Extra @{ VmImage = 'windows-latest'; DscThreatRepo = 'dscthreat' })) 'Security-Check.yaml') -Raw
+        $text | Should -Match "(?m)^\s+pool:\s+vmImage: 'windows-latest'"
+        $text | Should -Not -Match 'variables\.poolName\s*$'
+    }
+}

@@ -32,32 +32,36 @@ function New-PEDriftReportHtml
 
     $dataFolder = Join-Path $PSScriptRoot '..\Data'
     $template = [System.IO.File]::ReadAllText((Join-Path $dataFolder 'DriftReport.template.html'))
-    # The selection logic first, then the page that uses it.
-    $script = ('DriftReport.js', 'DriftReport.ui.js' | ForEach-Object { [System.IO.File]::ReadAllText((Join-Path $dataFolder $_)) }) -join "`n"
+    # The selection logic first, then the screens that use it.
+    $script = ('DriftReport.js', 'DriftReport.edit.js', 'DriftReport.ui.js' | ForEach-Object { [System.IO.File]::ReadAllText((Join-Path $dataFolder $_)) }) -join "`n"
     if ($script -match '(?i)</script') { throw 'The report scripts must not contain a closing script tag.' }
 
     # The identical resources are the bulk of a large report: they go into a second block, gzip-compressed and base64-encoded, that the page
     # opens only when the reader asks for them (the report stays one file). Base64 cannot close the script block or start markup.
-    $identicalBlock = ''
-    $identical = @()
-    if ($Data.PSObject.Properties['Identical']) { $identical = @($Data.Identical) }
-    if ($identical.Count -gt 0)
-    {
-        $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes((ConvertTo-Json -InputObject $identical -Depth 8 -Compress))
+    $pack = {
+        param ($value, [int]$depth)
+        $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes((ConvertTo-Json -InputObject $value -Depth $depth -Compress))
         $memory = [System.IO.MemoryStream]::new()
         $gzip = [System.IO.Compression.GZipStream]::new($memory, [System.IO.Compression.CompressionLevel]::Optimal, $true)
         try { $gzip.Write($bytes, 0, $bytes.Length) } finally { $gzip.Dispose() }
-        $identicalBlock = [System.Convert]::ToBase64String($memory.ToArray())
+        [System.Convert]::ToBase64String($memory.ToArray())
     }
-    $pageData = $Data | Select-Object -ExcludeProperty Identical
+    $identicalBlock = ''
+    $identical = @()
+    if ($Data.PSObject.Properties['Identical']) { $identical = @($Data.Identical) }
+    if ($identical.Count -gt 0) { $identicalBlock = & $pack $identical 8 }
+    # What the Edit Blueprint screen offers (@{ Meta; Candidates }), packed the same way. Absent: there is no such screen.
+    $blueprintBlock = ''
+    if ($Data.PSObject.Properties['BlueprintEdit'] -and $Data.BlueprintEdit) { $blueprintBlock = & $pack $Data.BlueprintEdit 24 }
+    $pageData = $Data | Select-Object -ExcludeProperty Identical, BlueprintEdit
     $json = ConvertTo-Json -InputObject $pageData -Depth 12 -Compress
     $slashU = [string][char]92 + 'u'
     $json = $json.Replace('<', $slashU + '003c').Replace('>', $slashU + '003e').Replace('&', $slashU + '0026').Replace([string][char]0x2028, $slashU + '2028').Replace([string][char]0x2029, $slashU + '2029')
     $encodedTitle = [System.Net.WebUtility]::HtmlEncode($Title)
 
     # One pass over the template, so text inside the inserted pieces is never scanned for placeholders.
-    $values = @{ TITLE = $encodedTitle; DATA = $json; IDENTICAL = $identicalBlock; SCRIPT = $script.TrimEnd() }
-    $html = [regex]::Replace($template, '__PE_(TITLE|DATA|IDENTICAL|SCRIPT)__', { param ($m) $values[$m.Groups[1].Value] })
+    $values = @{ TITLE = $encodedTitle; DATA = $json; IDENTICAL = $identicalBlock; BLUEPRINT = $blueprintBlock; SCRIPT = $script.TrimEnd() }
+    $html = [regex]::Replace($template, '__PE_(TITLE|DATA|IDENTICAL|BLUEPRINT|SCRIPT)__', { param ($m) $values[$m.Groups[1].Value] })
     $html = $html -replace "`r`n", "`n"
 
     $folder = Split-Path -Path $Path -Parent

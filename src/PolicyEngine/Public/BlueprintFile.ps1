@@ -110,6 +110,21 @@ function Select-PEBlueprintRecord
     $result.ToArray()
 }
 
+# A record's properties as the file holds them: tenant-bound ones left out.
+function ConvertTo-PEBlueprintProperty
+{
+    param ([object]$Record)
+
+    $properties = $Record.Properties
+    if ($properties -isnot [System.Collections.IDictionary])
+    {
+        $table = [ordered]@{}
+        foreach ($property in $properties.PSObject.Properties) { $table[$property.Name] = $property.Value }
+        $properties = $table
+    }
+    Remove-PEIgnoredPath -ResourceType ([string]$Record.ResourceType) -Properties $properties -TenantBound
+}
+
 function Save-PEBlueprintFile
 {
     <#
@@ -143,19 +158,12 @@ function Save-PEBlueprintFile
     $records = @(foreach ($id in $ids)
         {
             $item = $byId[$id]
-            $properties = $item.Properties
-            if ($properties -isnot [System.Collections.IDictionary])
-            {
-                $table = [ordered]@{}
-                foreach ($property in $properties.PSObject.Properties) { $table[$property.Name] = $property.Value }
-                $properties = $table
-            }
             [ordered]@{
                 ResourceType = [string]$item.ResourceType
                 Key          = [string]$item.Key
                 Workload     = [string]$item.Workload
                 TenantId     = 'blueprint.invalid'
-                Properties   = (Remove-PEIgnoredPath -ResourceType ([string]$item.ResourceType) -Properties $properties -TenantBound)
+                Properties   = (ConvertTo-PEBlueprintProperty -Record $item)
             }
         })
     $document = [ordered]@{

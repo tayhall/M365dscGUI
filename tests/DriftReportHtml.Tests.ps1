@@ -41,8 +41,10 @@ Describe 'New-PEDriftReportHtml' {
         $evil = '</script><img src=x onerror=alert(1)><!-- &'
         $path = New-PEDriftReportHtml -Data (New-TestData -Key $evil) -Path (New-OutPath)
         $html = [System.IO.File]::ReadAllText($path)
-        ([regex]::Matches($html, '(?i)<script\b')).Count | Should -Be 3
-        ([regex]::Matches($html, '(?i)</script>')).Count | Should -Be 3
+        ([regex]::Matches($html, '(?i)<script\b')).Count | Should -Be 4
+        ([regex]::Matches($html, '(?i)</script>')).Count | Should -Be 4
+        # The page hides the approval bar on the Blueprint screen; its own display rule must not win over that.
+        $html | Should -Match '\.bar\[hidden\]\s*\{\s*display:\s*none'
         $html | Should -Not -Match '(?i)<img src=x'
         $json = [regex]::Match($html, '(?s)<script type="application/json" id="report-data">(.*?)</script>').Groups[1].Value
         ($json | ConvertFrom-Json).Items[0].Key | Should -Be $evil

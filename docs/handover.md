@@ -312,6 +312,10 @@ the real PreProd export with an altered copy of the file (one changed state, one
 The compliance figure fails closed: a type the export log does not show as read is not assessed, a "must be empty" type needs an Ok line, a noise
 rule never hides an item the Blueprint lists, and any drift keeps the figure under 100.
 
+The report's Edit Blueprint screen was checked in a browser on the full Dev export (opens in about 8 s; 153 types): ticking all `Global` matches and saving
+gave a 135 item file that reads back, with the 19 earlier records unchanged. It is offered only when To is `BlueprintSourceTenant` (ADO: `Dev` while
+testing). Not yet done: a real Blueprint change saved from the page and merged by pull request.
+
 Open:
 
 - **Tenant-to-tenant compare ignores export.log** (older than the Blueprint, not changed): the upload check reads only export.ps1, so a type

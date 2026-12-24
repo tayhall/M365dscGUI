@@ -239,6 +239,54 @@ Describe 'Blueprint compliance never reads higher than what was checked' {
     }
 }
 
+Describe 'Get-PEBlueprintCandidate' {
+    BeforeAll {
+        function Get-Candidate ([string[]]$Blueprint, [string[]]$Tenant)
+        {
+            $prod = New-PEStateFromExport -Path (New-Export -Block $Blueprint) -TenantId 'contoso.onmicrosoft.com'
+            $records = @(Select-PEBlueprintRecord -Record $prod.Records -Include '*' | ForEach-Object { ConvertTo-PEToken -Record $_ -Map $script:Prod })
+            $file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
+            Save-PEBlueprintFile -Path $file -Record $records -SourceTenant 'Prod' -SavedBy 'Test'
+            $state = New-PEStateFromExport -Path (New-Export -Block $Tenant) -TenantId 'fabrikam.onmicrosoft.com'
+            Get-PEBlueprintCandidate -Blueprint (Read-PEBlueprintFile -Path $file) -Target $state -Map $script:Dev
+        }
+    }
+
+    It 'holds tokens, not tenant values' {
+        $c = @(Get-Candidate -Blueprint (New-Group 'G') -Tenant (New-Group 'G'), (New-Policy 'New' -User 'emergency@fabrikam.onmicrosoft.com'))
+        $new = $c | Where-Object Id -eq 'AADConditionalAccessPolicy|New'
+        $new.InBlueprint | Should -BeFalse
+        $new.TargetRecord.Properties.ExcludeUsers | Should -Be @('{{BreakGlass}}')
+        ($c | Where-Object Id -eq 'AADGroup|G').Changed | Should -BeFalse
+    }
+
+    It 'marks a changed item and keeps one the tenant no longer has' {
+        $c = @(Get-Candidate -Blueprint (New-Policy 'P'), (New-Group 'Gone') -Tenant (New-Policy 'P' -State 'disabled' -User 'emergency@fabrikam.onmicrosoft.com'))
+        $p = $c | Where-Object Id -eq 'AADConditionalAccessPolicy|P'
+        $p.InBlueprint | Should -BeTrue
+        $p.Changed | Should -BeTrue
+        $p.Record.Properties.State | Should -Be 'enabled'
+        $p.TargetRecord.Properties.State | Should -Be 'disabled'
+        $gone = $c | Where-Object Id -eq 'AADGroup|Gone'
+        $gone.InBlueprint | Should -BeTrue
+        $gone.TargetRecord | Should -BeNullOrEmpty
+    }
+
+    It 'marks a name used twice as blocked, and lists what an item needs' {
+        $policy = New-Block 'AADConditionalAccessPolicy' 'P' 'ExcludeGroups = @("Twice", "Ghost");'
+        $c = @(Get-Candidate -Blueprint (New-Group 'G') -Tenant $policy, (New-Group 'Twice'), (New-Group 'Twice'))
+        ($c | Where-Object Id -eq 'AADGroup|Twice').Blocked | Should -BeTrue
+        $p = $c | Where-Object Id -eq 'AADConditionalAccessPolicy|P'
+        $p.Needs | Should -Be @('AADGroup|Twice')
+        $p.Missing | Should -Be @('AADGroup|Ghost')
+    }
+
+    It 'leaves out Microsoft built-in roles and what noise rules suppress' {
+        $c = @(Get-Candidate -Blueprint (New-Group 'G') -Tenant (New-Block 'AADRoleDefinition' 'Global Reader' 'IsBuiltIn = $True;'), (New-Block 'AADApplication' 'M365DSC-Policy-Reader'))
+        @($c.Id) | Should -Be @('AADGroup|G')
+    }
+}
+
 Describe 'New-PEDriftReport.ps1 with a Blueprint' {
     It 'writes a read-only report with the compliance figure' {
         $file = Join-Path $TestDrive 'bp.json'
@@ -247,5 +295,25 @@ Describe 'New-PEDriftReport.ps1 with a Blueprint' {
         $null = & (Join-Path $PSScriptRoot '..\tools\New-PEDriftReport.ps1') -BlueprintPath $file -ConfigValues $script:Dev -TargetExportPath (New-Export -Block (New-Group 'G')) `
             -TargetTenantDomain 'fabrikam.onmicrosoft.com' -OutputPath $out -TargetRun '5' -Tenant dev -TargetLabel Dev
         Get-Content (Join-Path $out 'drift-report.html') -Raw | Should -Match '"Compliance":\{"Matching":0,"BlueprintItems":0'
+    }
+
+    It 'offers the Edit Blueprint screen only when asked' {
+        $file = Join-Path $TestDrive 'edit.json'
+        Save-PEBlueprintFile -Path $file -Record @() -SourceTenant 'Dev' -SavedBy 'Test'
+        $export = New-Export -Block (New-Group 'Global-x')
+        foreach ($case in @{ Folder = 'on'; Edit = $true }, @{ Folder = 'off'; Edit = $false })
+        {
+            $out = Join-Path $TestDrive $case.Folder
+            $null = & (Join-Path $PSScriptRoot '..\tools\New-PEDriftReport.ps1') -BlueprintPath $file -ConfigValues $script:Dev -TargetExportPath $export `
+                -TargetTenantDomain 'fabrikam.onmicrosoft.com' -OutputPath $out -TargetRun '5' -Tenant dev -TargetLabel Dev -BlueprintEdit:$case.Edit
+            $html = Get-Content (Join-Path $out 'drift-report.html') -Raw
+            $block = [regex]::Match($html, '(?s)id="report-blueprint">(.*?)</script>').Groups[1].Value
+            if (-not $case.Edit) { $block | Should -BeNullOrEmpty; continue }
+            $stream = [IO.Compression.GZipStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String($block)), [IO.Compression.CompressionMode]::Decompress)
+            $payload = [IO.StreamReader]::new($stream).ReadToEnd() | ConvertFrom-Json
+            $payload.Meta.SourceTenant | Should -Be 'Dev'
+            @($payload.Candidates.Id) | Should -Be @('AADGroup|Global-x')
+            $payload.Candidates[0].Tenant.DisplayName | Should -Be 'Global-x'
+        }
     }
 }

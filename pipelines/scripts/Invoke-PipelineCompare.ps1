@@ -8,6 +8,10 @@
 #>
 param
 (
+    # The tenant the Blueprint is taken from: only its report has the Edit Blueprint screen.
+    [ValidateSet('Dev', 'PreProd', 'Prod')]
+    [string]$BlueprintSourceTenant = 'Prod',
+
     # Not used when -SourceTenant is Blueprint.
     [string]$SourceExportPath = '',
 
@@ -127,6 +131,7 @@ if (($useBlueprint -or $PreProdRun -match '\A\d{1,12}\z') -and $DevRun -match '\
     {
         if ($useBlueprint)
         {
+            if ($TargetTenant -eq $BlueprintSourceTenant) { $sourceArguments['BlueprintEdit'] = $true }
             & $ReportTool `
                 @sourceArguments -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
                 -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -TargetRun $DevRun `

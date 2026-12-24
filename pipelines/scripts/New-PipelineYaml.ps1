@@ -95,6 +95,11 @@ if ($vmImage)
     foreach ($poolSetting in 'Pool', 'PreProdPool', 'ProdPool') { if ($settings.ContainsKey($poolSetting)) { throw "$poolSetting and VmImage are both set: use VmImage (Microsoft-hosted) or the pool settings (your own agents), not both." } }
     $settings['Pool'] = $vmImage
 }
+# Optional, not a token: the tenant the Blueprint is taken from (its Blueprint comparison has the Edit Blueprint screen). Left out, the
+# compare script's own default (Prod) applies.
+$blueprintSource = if ($settings.ContainsKey('BlueprintSourceTenant')) { [string]$settings['BlueprintSourceTenant'] } else { '' }
+if ($blueprintSource -and $blueprintSource -cnotin 'Dev', 'PreProd', 'Prod') { throw 'BlueprintSourceTenant must be Dev, PreProd or Prod.' }
+$settings.Remove('BlueprintSourceTenant')
 $unknown = @($settings.Keys | Where-Object { -not $tokens.Contains($_) })
 if ($unknown) { throw "Unknown setting(s): $($unknown -join ', '). Known: $($tokens.Keys -join ', ')." }
 
@@ -126,6 +131,7 @@ if ($problems) { throw "Fix $SettingsPath first:`n  $($problems -join "`n  ")" }
 
 # Prod-only text, empty when Prod is not set up: the pipeline lookup argument.
 $prodTokens = @{
+    '__BLUEPRINT_SOURCE_ARGS__' = $(if ($blueprintSource) { "-BlueprintSourceTenant '$blueprintSource'" } else { '' })
     '__PROD_LOOKUP_ARGS__' = $(if ($prodEnabled) { "-ProdName '$($values['ExportProdPipeline'])'" } else { '' })
 }
 

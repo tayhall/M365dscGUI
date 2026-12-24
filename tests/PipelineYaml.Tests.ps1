@@ -359,6 +359,13 @@ Describe 'the Compare pipeline with a From and a To picker' {
         $script:C | Should -Match "(?s)if ne\(parameters\.from, 'Blueprint'\) \}\}:\s+PE_FROM_RUN: \`$\(FROM_RUN\)"
     }
 
+    It 'gives the compare step the tenant the Blueprint is taken from only when a setting names it' {
+        $script:C | Should -Not -Match 'BlueprintSourceTenant'
+        $dev = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ BlueprintSourceTenant = 'Dev' })) 'Compare-PreProd-to-Dev.yaml') -Raw
+        $dev | Should -Match "-BlueprintSourceTenant 'Dev'"
+        { New-Yaml (New-Settings -Extra @{ BlueprintSourceTenant = 'Test' }) } | Should -Throw '*BlueprintSourceTenant*'
+    }
+
     It 'stops before any lookup when both sides are the same tenant' {
         $script:C | Should -Match "(?s)eq\(parameters\.from, parameters\.to\).*?Tenant changes.*?Resolve-ExportPipelineIds"
     }

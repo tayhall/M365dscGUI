@@ -119,7 +119,7 @@ jobs:
               -SourceExportPath '$(Pipeline.Workspace)/from' `
               -TargetExportPath '$(Pipeline.Workspace)/to' `
               -OutputPath '$(Build.ArtifactStagingDirectory)/compare' `
-              -PreProdRun $env:PE_FROM_RUN -DevRun $env:PE_TO_RUN
+              -PreProdRun $env:PE_FROM_RUN -DevRun $env:PE_TO_RUN __BLUEPRINT_SOURCE_ARGS__
         displayName: Compare the two exports
         env:
           PE_WORKLOAD: ${{ parameters.workload }}

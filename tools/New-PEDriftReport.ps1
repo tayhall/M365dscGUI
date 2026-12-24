@@ -18,6 +18,8 @@ param
     # the target against the Blueprint.
     [string]$BlueprintPath = '',
     [System.Collections.IDictionary]$ConfigValues = @{},
+    # With -BlueprintPath: the report also has the Edit Blueprint screen (give it only for the tenant the Blueprint is taken from).
+    [switch]$BlueprintEdit,
 
     [Parameter(Mandatory)]
     [string]$TargetExportPath,
@@ -107,6 +109,22 @@ try
 
     Write-Step 'Drift report: asking the engine which items can be approved.'
     $data = Get-PEDriftReportData -Comparison $comparison -Tenant $Tenant -SourceTenant $SourceTenant -Source $source -Target $target -SourceLabel $SourceLabel -TargetLabel $TargetLabel -ReadOnlyReason $ReadOnlyReason @blueprintArguments
+    if ($useBlueprint -and $BlueprintEdit)
+    {
+        Write-Step 'Drift report: listing what can be picked for the Blueprint.'
+        $file = Read-PEBlueprintFile -Path $BlueprintPath
+        $candidates = @(Get-PEBlueprintCandidate -Blueprint $file -Target $targetState -Map $ConfigValues | ForEach-Object {
+                [ordered]@{
+                    Id = $_.Id; ResourceType = $_.ResourceType; Key = $_.Key; Workload = $_.Workload; InBlueprint = $_.InBlueprint; Changed = $_.Changed; Blocked = $_.Blocked
+                    Needs = @($_.Needs); BlueprintNeeds = @($_.BlueprintNeeds); Missing = @($_.Missing)
+                    Blueprint = $(if ($_.Record) { $_.Record.Properties }); Tenant = $(if ($_.TargetRecord) { $_.TargetRecord.Properties })
+                }
+            })
+        $data | Add-Member -NotePropertyName BlueprintEdit -NotePropertyValue ([ordered]@{
+                Meta = [ordered]@{ ModuleVersion = $data.Meta.ModuleVersion; SourceTenant = $TargetLabel; MustBeEmpty = @($file.Meta.MustBeEmpty) }
+                Candidates = $candidates
+            })
+    }
     Write-Step 'Drift report: writing the HTML.'
     New-PEDriftReportHtml -Data $data -Path $report -Title "Drift report: $SourceLabel to $TargetLabel" | Out-Null
     Write-Step 'Drift report: done.'

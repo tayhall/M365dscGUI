@@ -36,4 +36,6 @@
     # Optional: the Azure DevOps repository that holds dscthreat (a read-only security check of the latest export). Setting it writes
     # Security-Check.yaml, which needs no service connection. Left out, that pipeline is not generated.
     # DscThreatRepo = 'dscthreat'
+    # The tenant the Blueprint is taken from (Dev, PreProd or Prod): its Blueprint comparison can save a new Blueprint.json. Left out: Prod.
+    # BlueprintSourceTenant = 'Prod'
 }

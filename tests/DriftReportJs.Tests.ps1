@@ -9,7 +9,7 @@ BeforeAll {
 
 Describe 'The drift report page logic (Node)' -Skip:(-not $script:NodeFound) {
     It 'passes its own tests' {
-        $output = & node --test (Join-Path $script:JsDir 'logic.test.mjs') (Join-Path $script:JsDir 'tree.test.mjs') 2>&1
+        $output = & node --test (Join-Path $script:JsDir 'logic.test.mjs') (Join-Path $script:JsDir 'tree.test.mjs') (Join-Path $script:JsDir 'blueprint.test.mjs') 2>&1
         $LASTEXITCODE | Should -Be 0 -Because ($output -join "`n")
     }
 
@@ -21,6 +21,17 @@ Describe 'The drift report page logic (Node)' -Skip:(-not $script:NodeFound) {
         $list.Items.Count | Should -Be 7
         ($list.Items | Where-Object Key -eq 'Sales').ExcludedProperties | Should -Be @('MailNickname')
         ($list.Items | Where-Object Key -like 'Ünï*').Key | Should -Be 'Ünïcode "quoted" key'
+    }
+
+    It 'builds a Blueprint file that Read-PEBlueprintFile accepts' {
+        $path = Join-Path $TestDrive 'page-blueprint.json'
+        $pin = InModuleScope PolicyEngine { Get-PEPinnedVersion -Name Microsoft365DSC }
+        & node (Join-Path $script:JsDir 'emit-blueprint.mjs') $path $pin
+        $LASTEXITCODE | Should -Be 0
+        $state = Read-PEBlueprintFile -Path $path
+        @($state.Records).Count | Should -Be 3
+        $state.Meta.SavedBy | Should -Be 'Ünï tester'
+        $state.Meta.MustBeEmpty | Should -Be @('EXOTransportRule')
     }
 
     It 'rejects the same list when a property value is added by hand' {

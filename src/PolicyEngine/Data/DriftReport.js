@@ -242,6 +242,69 @@
     }).length;
   }
 
+  // ---- the Blueprint: what is picked, and the file it makes (the format of Save-PEBlueprintFile; Read-PEBlueprintFile is the authority) --
+  function candidateIndex(candidates) {
+    var index = Object.create(null);
+    candidates.forEach(function (c) { index[c.Id] = c; });
+    return index;
+  }
+
+  // chosen: { [id]: 'blueprint' | 'tenant' } (the version wanted). Adds what the chosen versions refer to, and says which item needs each.
+  function blueprintClosure(candidates, chosen) {
+    var index = candidateIndex(candidates);
+    var keep = Object.create(null);
+    var addedBy = Object.create(null);
+    var queue = Object.keys(chosen || {}).filter(function (id) { return index[id]; });
+    queue.forEach(function (id) { keep[id] = chosen[id]; });
+    while (queue.length) {
+      var id = queue.shift();
+      var item = index[id];
+      var needs = (keep[id] === 'blueprint' ? item.BlueprintNeeds : item.Needs) || [];
+      needs.forEach(function (need) {
+        if (keep[need] || !index[need]) { return; }
+        keep[need] = index[need].InBlueprint ? 'blueprint' : 'tenant';
+        addedBy[need] = id;
+        queue.push(need);
+      });
+    }
+    return { ids: Object.keys(keep), keep: keep, addedBy: addedBy };
+  }
+
+  function buildBlueprint(data, choice, savedBy, now) {
+    var name = String(savedBy == null ? '' : savedBy).trim();
+    if (name.length < 1 || name.length > 100 || CONTROL.test(name)) { throw new Error('Cannot save: fill in "Saved by" (1 to 100 characters).'); }
+    var index = candidateIndex(data.Candidates);
+    var closure = blueprintClosure(data.Candidates, choice.keep);
+    var types = Object.create(null);
+    var records = closure.ids.map(function (id) {
+      var item = index[id];
+      var version = closure.keep[id];
+      var properties = version === 'blueprint' && item.Blueprint ? item.Blueprint : item.Tenant;
+      if (version !== 'blueprint' || !item.Blueprint) {
+        if (item.Blocked) { throw new Error('Cannot save: "' + item.Key + '" (' + item.ResourceType + ') is in this tenant more than once. Rename one and export again.'); }
+        if (item.Missing && item.Missing.length) { throw new Error('Cannot save: "' + item.Key + '" needs ' + item.Missing.join(', ') + ', which this export does not hold.'); }
+      }
+      if (!properties) { throw new Error('Cannot save: "' + item.Key + '" has no definition to save.'); }
+      types[item.ResourceType] = true;
+      return { ResourceType: item.ResourceType, Key: item.Key, Workload: item.Workload, TenantId: 'blueprint.invalid', Properties: properties };
+    });
+    var mustBeEmpty = (choice.mustBeEmpty || []).slice().sort();
+    mustBeEmpty.forEach(function (type) {
+      if (types[type]) { throw new Error('Cannot save: ' + type + ' is marked "must be empty" but has a chosen item.'); }
+    });
+    records.sort(function (a, b) {
+      var x = a.ResourceType + '\u0001' + a.Key;
+      var y = b.ResourceType + '\u0001' + b.Key;
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
+    return {
+      Meta: { Format: 1, TenantId: 'blueprint.invalid', ModuleVersion: data.Meta.ModuleVersion, SourceTenant: data.Meta.SourceTenant, SavedBy: name, ExportedAt: isoNoMillis(now), MustBeEmpty: mustBeEmpty },
+      Records: records
+    };
+  }
+
+  function blueprintText(file) { return JSON.stringify(file, null, 2) + '\n'; }
+
   // ---- routes (the address after # decides which screen is shown, so the back button and shared links work) --------------------
   function safeDecode(text) {
     try { return decodeURIComponent(text); } catch (error) { return ''; }
@@ -249,6 +312,7 @@
 
   function routeToHash(route) {
     if (route.view === 'item') { return '#/item/' + encodeURIComponent(route.id); }
+    if (route.view === 'blueprint') { return '#/blueprint'; }
     if (route.view === 'review') {
       var parts = [];
       [['workload', route.workload], ['type', route.type], ['kind', route.kind], ['q', route.text]].forEach(function (pair) {
@@ -261,6 +325,7 @@
 
   function parseRoute(hash) {
     var text = String(hash || '').replace(/^#/, '');
+    if (text === '/blueprint') { return { view: 'blueprint' }; }
     if (text.indexOf('/item/') === 0) {
       var id = safeDecode(text.slice('/item/'.length));
       return id ? { view: 'item', id: id } : { view: 'overview' };
@@ -305,6 +370,9 @@
 
   var api = {
     buildApprovedList: buildApprovedList,
+    blueprintClosure: blueprintClosure,
+    buildBlueprint: buildBlueprint,
+    blueprintText: blueprintText,
     selectAll: selectAll,
     summarise: summarise,
     whyNotDownloadable: whyNotDownloadable,

@@ -182,6 +182,10 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         $script:Log | Should -Match 'Blueprint: 0 of 1'
     }
 
+    It 'has the Edit Blueprint screen only for the tenant the Blueprint is taken from' {
+        (Get-Content (Join-Path $script:Out 'drift-report.html') -Raw) | Should -Match 'id="report-blueprint"></script>'
+    }
+
     It 'writes the findings and no configuration text' {
         Join-Path $script:Out 'drift.json' | Should -Exist
         Join-Path $script:Out 'drift.csv' | Should -Exist

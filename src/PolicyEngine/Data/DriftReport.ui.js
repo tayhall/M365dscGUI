@@ -212,9 +212,10 @@
   function buildTop() {
     els.tabOverview = h('a', { href: R.routeToHash(OVERVIEW), 'class': 'tab', text: 'Overview' });
     els.tabReview = h('a', { href: R.routeToHash(reviewRoute({})), 'class': 'tab', text: 'Review' });
+    els.tabBlueprint = window.PEBlueprintEdit ? h('a', { href: R.routeToHash({ view: 'blueprint' }), 'class': 'tab', text: 'Edit Blueprint' }) : null;
     return h('header', { 'class': 'top' }, [
       h('span', { 'class': 'brand', text: 'Drift report' }),
-      h('nav', { 'class': 'tabs', 'aria-label': 'Screens' }, [els.tabOverview, els.tabReview]),
+      h('nav', { 'class': 'tabs', 'aria-label': 'Screens' }, [els.tabOverview, els.tabReview, els.tabBlueprint]),
       h('span', { 'class': 'direction', text: SRC + ' ' + ARROW_TO + ' ' + TGT })
     ]);
   }
@@ -687,8 +688,12 @@
         text: route.text
       };
     }
+    if (route.view === 'blueprint' && !window.PEBlueprintEdit) { route = OVERVIEW; }
     els.tabOverview.setAttribute('aria-current', route.view === 'overview' ? 'page' : 'false');
-    els.tabReview.setAttribute('aria-current', route.view !== 'overview' ? 'page' : 'false');
+    els.tabReview.setAttribute('aria-current', route.view === 'review' || route.view === 'item' ? 'page' : 'false');
+    if (els.tabBlueprint) { els.tabBlueprint.setAttribute('aria-current', route.view === 'blueprint' ? 'page' : 'false'); }
+    // The approval bar belongs to the comparison; the Blueprint screen has its own save.
+    els.bar.hidden = route.view === 'blueprint';
     rowInputs = {};
     groupRefs = [];
     overviewSel = {};
@@ -696,6 +701,11 @@
     clear(els.main);
     if (route.view === 'overview') { els.main.appendChild(viewOverview()); }
     else if (route.view === 'review') { els.main.appendChild(viewReview()); renderTree(); }
+    else if (route.view === 'blueprint') {
+      var holder = h('div', {});
+      els.main.appendChild(holder);
+      window.PEBlueprintEdit.open(holder, { h: h, clear: clear }, data.Meta.ReportId);
+    }
     else { els.main.appendChild(viewItem(itemById[route.id])); }
     refreshSelectionUi();
     var hash = window.location.hash;
@@ -708,7 +718,8 @@
   app.textContent = '';
   app.appendChild(buildTop());
   app.appendChild(els.main);
-  app.appendChild(buildBar());
+  els.bar = buildBar();
+  app.appendChild(els.bar);
   window.addEventListener('hashchange', function () { S.propView = ''; render(false); });
   render(true);
 }());

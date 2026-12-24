@@ -103,6 +103,7 @@ tr.p-ignored td { background: var(--ign); color: var(--muted); }
 .state.different { color: var(--warn); } .state.only-source, .state.only-target { color: var(--person); } .state.same, .state.ignored, .state.excluded { color: var(--muted); }
 
 /* selection bar */
+.bar[hidden] { display: none; }
 .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line2); padding: 10px 24px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; z-index: 5; }
 .bar .lines { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; max-height: 64px; overflow-y: auto; }
 .bar .line { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
@@ -116,6 +117,7 @@ tr.p-ignored td { background: var(--ign); color: var(--muted); }
 <div id="app"><noscript>This report needs JavaScript to select items.</noscript></div>
 <script type="application/json" id="report-data">__PE_DATA__</script>
 <script type="application/octet-stream" id="report-identical">__PE_IDENTICAL__</script>
+<script type="application/octet-stream" id="report-blueprint">__PE_BLUEPRINT__</script>
 <script>
 __PE_SCRIPT__
 </script>

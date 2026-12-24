@@ -202,7 +202,9 @@ ran inside the Azure PowerShell task's signed-in session; in a process of its ow
 
 - 10 types fail with "term is not recognized" (compliance cases and searches, insider risk, audit, security filter): the Reader holds no role
   group that exposes those cmdlets. Labels, label policies, DLP and retention read.
-- A Security and Compliance export took 40 minutes. A hosted job stops at 60, so it stays a workload of its own, outside Full.
+- A Security and Compliance export took 6, 25 and 40 minutes on different runs. A hosted job stops at 60, so it stays a workload of its own, outside Full.
+- Compare tried on 42 labels, label policies, DLP and retention items picked from Dev: Dev 42 of 42; PreProd 21 of 42 (mostly `Priority`, which
+  moves when a label or policy is missing, one missing label, one extra label policy). Nothing is approvable while `^SC` is in `RevertBlocked.psd1`.
 
 ## HTML drift report (2026-11-03)
 

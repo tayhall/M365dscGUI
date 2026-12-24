@@ -393,7 +393,8 @@ Describe 'what the Edit Blueprint screen is given' {
 
 Describe 'exclusive areas' {
     It 'includes <_>' -ForEach 'EXOSafeLinksRule', 'EXOSafeAttachmentRule', 'EXOAntiPhishRule', 'EXOMalwareFilterRule', 'IntuneWifiConfigurationPolicyWindows10', 'IntuneVPNConfigurationPolicyIOS',
-        'IntuneTrustedRootCertificateIOS', 'IntuneDeviceFeaturesConfigurationPolicyIOS', 'IntuneEndpointDetectionAndResponsePolicyWindows10', 'IntuneExploitProtectionPolicyWindows10SettingCatalog', 'AADPermissionGrantPolicy' {
+        'IntuneTrustedRootCertificateIOS', 'IntuneDeviceFeaturesConfigurationPolicyIOS', 'IntuneEndpointDetectionAndResponsePolicyWindows10', 'IntuneExploitProtectionPolicyWindows10SettingCatalog', 'AADPermissionGrantPolicy',
+        'SCDLPCompliancePolicy', 'SCDLPComplianceRule', 'SCSensitivityLabel', 'SCLabelPolicy', 'SCAutoSensitivityLabelPolicy', 'SCRetentionCompliancePolicy', 'SCRetentionComplianceRule', 'SCAppRetentionCompliancePolicy' {
         Test-PEBlueprintExclusive -ResourceType $_ | Should -BeTrue
     }
 }

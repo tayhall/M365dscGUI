@@ -17,11 +17,11 @@
 ## Stage 1: Purview
 
 - [x] **1. Reading in ADO.** `Invoke-PipelineExport.ps1` starts the export as a new process (tests in `WorkloadSelection.Tests.ps1`).
-- [ ] **2. Verify on Dev and PreProd.** Run pipelines 3 and 4 with `workload=SC`. Expected: labels, label policies, DLP and retention read on both.
-- [ ] **3. Extras that are drift.** `Data\BlueprintAreas.psd1`: add `SCDLPCompliancePolicy`, `SCDLPComplianceRule`, `SCSensitivityLabel`,
+- [x] **2. Verify on Dev and PreProd.** Run pipelines 3 and 4 with `workload=SC`. Expected: labels, label policies, DLP and retention read on both.
+- [x] **3. Extras that are drift.** `Data\BlueprintAreas.psd1`: add `SCDLPCompliancePolicy`, `SCDLPComplianceRule`, `SCSensitivityLabel`,
   `SCLabelPolicy`, `SCAutoSensitivityLabel*`, `SCRetentionCompliance*`, `SCAppRetentionCompliance*`. Test: "exclusive areas" in
   `BlueprintCompare.Tests.ps1`.
-- [ ] **4. Compare.** Blueprint against Dev with `SC`, holding a few picked labels, DLP and retention items. Expected: 100% on the tenant they
+- [x] **4. Compare.** Blueprint against Dev with `SC`, holding a few picked labels, DLP and retention items. Expected: 100% on the tenant they
   were picked from; review what differs on the other for values that are tenant ids (add to `TenantBound` only those).
 - [ ] **5. Apply.** Change one retention description by hand on Dev (ask first), approve, Apply-Approved in Test mode, then for real. If SC
   applies: remove the `^SC` rule in `Data\RevertBlocked.psd1`, with its tests. If not: stop and discuss.

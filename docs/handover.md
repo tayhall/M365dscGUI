@@ -299,3 +299,21 @@ One Compare pipeline with From and To pickers over Dev, PreProd and Prod; design
 - **Security check.** `Security-Check.yaml` (settings: `DscThreatRepo`, optional) runs the separate dscthreat project on the latest export of a tenant: read-only, report-only by default (`failOn: None`). The check reads the latest export, not the blueprint. Design and plan: `docs/superpowers/specs/2026-12-18-security-check-design.md`, `docs/superpowers/plans/2026-12-19-security-check.md`. dscthreat labels a finding by `DisplayName`, else `Name`, else `Identity`; two records with one name give one finding.
 - **Run in ADO (2026-12-24).** `M365DSC - Security check` (pipeline 11); dscthreat is its own repo in project `DSCGui`. Dev `Full` (export 96, check 97): 7 pass, 6 fail, 2 not assessed. The `s/self` and `s/dscthreat` checkout paths work. The 2 not assessed are the SharePoint rules (`SPOSharingSettings`): SPO is not a workload of this engine (`Data\Workloads.psd1`), so they are never assessed. **To check:** DT-CA-002 fails although an enabled Microsoft-managed policy requires MFA for `IncludeUsers = All`; the rule only counts policies that name Global Administrator in `IncludeRoles`. Either the rule should count All-users policies, or the export leaves out a restriction on that policy (look at it in the Entra portal). 10 tests fail on this machine on `main` before and after this work: 2 in `PipelineYaml.Tests.ps1` (per-tenant pools), 8 in `Rectify.Tests.ps1` (PossibleRename). Intune rules and a review of the Conditional Access rules are the next piece (not started).
 
+
+## Blueprint: the approved standard (2026-12-24)
+
+Compare has `Blueprint` as a **From** choice: the To tenant against `blueprint\Blueprint.json` of the Azure DevOps repo (never this repo: it
+holds tenant configuration). Read only. Design: `docs\superpowers\specs\2026-12-24-blueprint-design.md`.
+
+First live runs (100 Blueprint to Dev, 101 Blueprint to PreProd): a 19 item test Blueprint saved from the Dev export (4 Conditional Access
+policies, 4 named locations, `sg-*` and `PE-DEMO-*` groups) read 100% on both; PreProd holds the same demo set. Drift detection was checked on
+the real PreProd export with an altered copy of the file (one changed state, one missing group): 17 of 19, 89%.
+
+The compliance figure fails closed: a type the export log does not show as read is not assessed, a "must be empty" type needs an Ok line, a noise
+rule never hides an item the Blueprint lists, and any drift keeps the figure under 100.
+
+Open:
+
+- **Tenant-to-tenant compare ignores export.log** (older than the Blueprint, not changed): the upload check reads only export.ps1, so a type
+  the target failed to export can show as Missing with a Create offered. The Blueprint comparison reads the log itself.
+- The tenant configs have no `Values` yet; the domain and organisation name become tokens without them. Break-glass accounts need names there.

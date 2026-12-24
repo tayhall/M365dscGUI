@@ -162,6 +162,39 @@ Describe 'Compare a tenant with the Blueprint' {
     }
 }
 
+Describe 'Blueprint compliance never reads higher than what was checked' {
+    It 'counts an extra role without an IsBuiltIn flag as custom' {
+        $custom = New-Block 'AADRoleDefinition' 'Custom' 'IsBuiltIn = $False;'
+        $d = Compare-WithBlueprint -Blueprint $custom -Tenant $custom, (New-Block 'AADRoleDefinition' 'No flag')
+        @(Get-Drift $d | ForEach-Object Key) | Should -Be @('No flag')
+        $d.Compliance.Percent | Should -BeLessThan 100
+    }
+
+    It 'does not read 100 while a policy without a name is in the tenant' {
+        $mine = New-Policy 'P' -User 'emergency@fabrikam.onmicrosoft.com'
+        $d = Compare-WithBlueprint -Blueprint (New-Policy 'P') -Tenant $mine, (New-Policy '')
+        $d.Compliance.NotAssessed | Should -Be 1
+        $d.Compliance.Percent | Should -BeLessThan 100
+    }
+
+    It 'counts a must-be-empty type as not assessed when its workload was not read' {
+        $d = Compare-WithBlueprint -Blueprint (New-Group 'G') -Tenant (New-Group 'G') -MustBeEmpty 'EXOTransportRule'
+        $d.Compliance.NotAssessed | Should -Be 1
+        $d.Compliance.Percent | Should -BeLessThan 100
+        @($d.Items | Where-Object NotCompared | ForEach-Object ResourceType) | Should -Contain 'EXOTransportRule'
+        $d = Compare-WithBlueprint -Blueprint (New-Group 'G') -Tenant (New-Group 'G') -MustBeEmpty 'AADConditionalAccessPolicy'
+        $d.Compliance.Percent | Should -Be 100
+    }
+
+    It 'does not let a noise rule hide drift of an item the Blueprint lists' {
+        $tooling = New-Block 'AADApplication' 'M365DSC-Policy-Reader'
+        $d = Compare-WithBlueprint -Blueprint $tooling, (New-Group 'G') -Tenant (New-Group 'G')
+        @(Get-Drift $d | ForEach-Object Key) | Should -Be @('M365DSC-Policy-Reader')
+        $d.Compliance.Matching | Should -Be 1
+        $d.Compliance.Percent | Should -Be 50
+    }
+}
+
 Describe 'New-PEDriftReport.ps1 with a Blueprint' {
     It 'writes a read-only report with the compliance figure' {
         $file = Join-Path $TestDrive 'bp.json'

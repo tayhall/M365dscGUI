@@ -117,12 +117,15 @@ function Get-PEDriftReportData
         $information = $false
         if ($BlueprintMode)
         {
+            # Noise rules keep other people's objects out of the extras. An item the Blueprint lists was picked on purpose: its drift shows.
+            if ($suppressed -and $inBlueprint.Contains("$($finding.ResourceType)|$key")) { $suppressed = $false }
             # An item the tenant has no token value for is listed once, below, as not compared.
             if ($unresolvedIds.Contains("$($finding.ResourceType)|$key")) { continue }
             if (-not $suppressed -and $kind -in 'TargetOnly', 'Ambiguous' -and -not $inBlueprint.Contains("$($finding.ResourceType)|$key"))
             {
                 $type = [string]$finding.ResourceType
-                $builtIn = $null -ne $finding.TargetRecord -and (Test-PEReportBuiltIn -ResourceType $type -Record $finding.TargetRecord -BuiltInType @('AADRoleDefinition'))
+                # Built in only when the record says so: a role without the flag counts as custom.
+                $builtIn = $type -eq 'AADRoleDefinition' -and $null -ne $finding.TargetRecord -and [string](Get-PEReportPropertyMap -Record $finding.TargetRecord)['IsBuiltIn'] -eq 'True'
                 $information = $builtIn -or -not ($type -in $MustBeEmpty -or ((Test-PEBlueprintExclusive -ResourceType $type) -and $managedTypes.Contains($type)))
             }
         }
@@ -161,6 +164,20 @@ function Get-PEDriftReportData
 
         $entries.Add([pscustomobject]@{ Finding = $finding; Kind = $kind; Action = $action; Key = $key; Ask = $ask; Approvable = $false; Reason = $reason
                 NotCompared = (-not $suppressed -and $kind -in 'Excluded', 'NotChecked', 'NotAvailable'); Suppressed = $suppressed; Cause = $cause; Information = $information; ItemOnly = $false })
+    }
+    # A 'must be empty' type whose workload the target export holds nothing of was not read, so nothing says it is empty.
+    $unreadEmpty = @()
+    if ($BlueprintMode)
+    {
+        $targetWorkloads = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Comparison.Check.State.Records | ForEach-Object { [string]$_.Workload }), [System.StringComparer]::OrdinalIgnoreCase)
+        $reported = [System.Collections.Generic.HashSet[string]]::new([string[]]@($entries | Where-Object NotCompared | ForEach-Object { [string]$_.Finding.ResourceType }), [System.StringComparer]::OrdinalIgnoreCase)
+        $unreadEmpty = @($MustBeEmpty | Where-Object { -not $reported.Contains($_) -and -not $targetWorkloads.Contains([string](Get-PEWorkload -ResourceType $_)) })
+    }
+    foreach ($type in $unreadEmpty)
+    {
+        $finding = [pscustomobject]@{ ResourceType = [string]$type; Workload = (Get-PEWorkload -ResourceType $type); Differences = @(); BlueprintRecord = $null; TargetRecord = $null }
+        $entries.Add([pscustomobject]@{ Finding = $finding; Kind = 'NotChecked'; Action = $null; Key = $null; Ask = $false; Approvable = $false
+                Reason = 'marked must be empty, but nothing of its workload is in this export'; NotCompared = $true; Suppressed = $false; Cause = $null; Information = $false; ItemOnly = $false })
     }
     foreach ($item in $Unresolved)
     {
@@ -300,15 +317,15 @@ function Get-PEDriftReportData
         }
         $total = $inBlueprint.Count + $Unresolved.Count
         $matching = $total - $drifted - $unassessed - $Unresolved.Count
-        # Not assessed also covers what could hide an extra: a doubled name in an exclusive area, and an unread 'must be empty' type.
-        $notAssessed = $unassessed + $Unresolved.Count + @($drift | Where-Object { $_.Kind -eq 'Ambiguous' -and -not $inBlueprint.Contains("$($_.ResourceType)|$($_.Key)") }).Count +
+        # Not assessed also covers what could hide an extra: a doubled or missing name, and an unread 'must be empty' type.
+        $notAssessed = $unassessed + $Unresolved.Count + @($drift | Where-Object { $_.Kind -notin 'Missing', 'Changed', 'TargetOnly' -and -not $inBlueprint.Contains("$($_.ResourceType)|$($_.Key)") }).Count +
             @($MustBeEmpty | Where-Object { $notComparedTypes.Contains($_) }).Count
         $extras = @($drift | Where-Object Kind -EQ 'TargetOnly').Count
         $percent = $null
         if ($total -gt 0)
         {
             $percent = [int][math]::Floor(100 * $matching / $total)
-            if ($percent -ge 100 -and ($extras -gt 0 -or $notAssessed -gt 0)) { $percent = 99 }
+            if ($percent -ge 100 -and ($drift.Count -gt 0 -or $notAssessed -gt 0)) { $percent = 99 }
         }
         $compliance = [pscustomobject][ordered]@{ Matching = $matching; BlueprintItems = $total; Extras = $extras; NotAssessed = $notAssessed; Percent = $percent }
     }

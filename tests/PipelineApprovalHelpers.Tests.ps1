@@ -203,6 +203,13 @@ Describe 'pipelines\scripts\Resolve-ExportPipelineIds.ps1' {
         $out | Should -Not -Match 'EXPORT_PREPROD_ID'
     }
 
+    It 'accepts Blueprint in -Require: it is not a tenant, so only the other one must exist' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ value = @() } } -ParameterFilter { $Uri -match 'name=Pre&' }
+        Mock Invoke-RestMethod { [pscustomobject]@{ value = @([pscustomobject]@{ id = 3; name = 'Dev' }) } } -ParameterFilter { $Uri -match 'name=Dev&' }
+        $out = @(& $script:Script -PreProdName 'Pre' -DevName 'Dev' -Require 'Blueprint,Dev' 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        $out | Should -Match 'EXPORT_TENANT_MAP\]Dev=3'
+    }
+
     It 'a required tenant whose pipeline is missing stops, naming the pipeline' {
         Mock Invoke-RestMethod { [pscustomobject]@{ value = @() } } -ParameterFilter { $Uri -match 'name=Pre&' }
         Mock Invoke-RestMethod { [pscustomobject]@{ value = @([pscustomobject]@{ id = 3; name = 'Dev' }) } } -ParameterFilter { $Uri -match 'name=Dev&' }

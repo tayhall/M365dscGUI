@@ -22,7 +22,8 @@ param
 
     # The tenants this run needs, comma separated (for example Dev,PreProd). A pipeline that is missing for one of them stops the run, naming it.
     # A missing pipeline of any other tenant only warns, so a run that does not use it still works. Default: PreProd and Dev (Prod never).
-    [ValidatePattern('\A(Dev|PreProd|Prod)(,(Dev|PreProd|Prod))*\z')]
+    # Blueprint (Compare's From) is accepted and asks for nothing: it is a file in the repo, not a tenant with an export pipeline.
+    [ValidatePattern('\A(Dev|PreProd|Prod|Blueprint)(,(Dev|PreProd|Prod|Blueprint))*\z')]
     [string]$Require = 'PreProd,Dev',
 
     # Optional: also publish SOURCE_EXPORT_ID and TARGET_EXPORT_ID, the ids of the export pipelines of these two tenants (the approved apply).

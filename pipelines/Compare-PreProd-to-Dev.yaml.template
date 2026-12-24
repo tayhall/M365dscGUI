@@ -6,13 +6,15 @@ trigger: none
 # a report you can approve from (the To tenant is brought in line with From). Read-only: it reads the two export artifacts and signs in to
 # nothing, so it needs no service connection or certificate; Apply-Approved builds the MOF files and holds the only write access. The exports are found at run time by
 # the names of the export pipelines. Each tenant's identifiers are in pipelines/config/<Tenant>.psd1.
+# From = Blueprint compares the To tenant with blueprint/Blueprint.json of this repo instead of another tenant's export: no From export is
+# looked up, the report shows how compliant the tenant is, and no configuration text is written.
 parameters:
   - name: from
     displayName: 'From: the tenant that is the reference (what the other should look like)'
     type: string
     default: PreProd
     values:
-      __TENANT_CHOICES__
+      __FROM_CHOICES__
   - name: to
     displayName: 'To: the tenant that is compared against it'
     type: string
@@ -63,16 +65,17 @@ jobs:
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
       # The export of each tenant: the named one, or the latest successful Full export that still has its artifact. Sets FROM_* and TO_*.
-      - pwsh: |
-          & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-TenantExports.ps1' `
-              -Tenant $env:PE_TENANT -TenantMap $env:PE_TENANT_MAP -Workload $env:PE_WORKLOAD -ExportVersion $env:PE_VERSION -NoPrevious -VariablePrefix 'FROM_' -SetVariables
-        displayName: Find the From export
-        env:
-          PE_TENANT: ${{ parameters.from }}
-          PE_WORKLOAD: ${{ parameters.workload }}
-          PE_TENANT_MAP: '$(EXPORT_TENANT_MAP)'
-          PE_VERSION: ${{ parameters.fromVersion }}
-          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+      - ${{ if ne(parameters.from, 'Blueprint') }}:
+        - pwsh: |
+            & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-TenantExports.ps1' `
+                -Tenant $env:PE_TENANT -TenantMap $env:PE_TENANT_MAP -Workload $env:PE_WORKLOAD -ExportVersion $env:PE_VERSION -NoPrevious -VariablePrefix 'FROM_' -SetVariables
+          displayName: Find the From export
+          env:
+            PE_TENANT: ${{ parameters.from }}
+            PE_WORKLOAD: ${{ parameters.workload }}
+            PE_TENANT_MAP: '$(EXPORT_TENANT_MAP)'
+            PE_VERSION: ${{ parameters.fromVersion }}
+            SYSTEM_ACCESSTOKEN: $(System.AccessToken)
       - pwsh: |
           & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Resolve-TenantExports.ps1' `
               -Tenant $env:PE_TENANT -TenantMap $env:PE_TENANT_MAP -Workload $env:PE_WORKLOAD -ExportVersion $env:PE_VERSION -NoPrevious -VariablePrefix 'TO_' -SetVariables
@@ -84,16 +87,17 @@ jobs:
           PE_VERSION: ${{ parameters.toVersion }}
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
-      - task: DownloadPipelineArtifact@2
-        displayName: Download the From export
-        inputs:
-          buildType: 'specific'
-          project: '$(System.TeamProjectId)'
-          definition: '$(FROM_DEFINITION_ID)'
-          buildVersionToDownload: 'specific'
-          pipelineId: '$(FROM_RUN)'
-          artifactName: '$(FROM_ARTIFACT_NAME)'
-          targetPath: '$(Pipeline.Workspace)/from'
+      - ${{ if ne(parameters.from, 'Blueprint') }}:
+        - task: DownloadPipelineArtifact@2
+          displayName: Download the From export
+          inputs:
+            buildType: 'specific'
+            project: '$(System.TeamProjectId)'
+            definition: '$(FROM_DEFINITION_ID)'
+            buildVersionToDownload: 'specific'
+            pipelineId: '$(FROM_RUN)'
+            artifactName: '$(FROM_ARTIFACT_NAME)'
+            targetPath: '$(Pipeline.Workspace)/from'
       - task: DownloadPipelineArtifact@2
         displayName: Download the To export
         inputs:
@@ -121,7 +125,8 @@ jobs:
           PE_WORKLOAD: ${{ parameters.workload }}
           PE_FROM: ${{ parameters.from }}
           PE_TO: ${{ parameters.to }}
-          PE_FROM_RUN: $(FROM_RUN)
+          ${{ if ne(parameters.from, 'Blueprint') }}:
+            PE_FROM_RUN: $(FROM_RUN)
           PE_TO_RUN: $(TO_RUN)
 
       # The drift report and the generated configuration text, for review. Published even when the compare step failed, so whatever it

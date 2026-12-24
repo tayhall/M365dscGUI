@@ -122,3 +122,69 @@ Describe 'pipelines\scripts\Invoke-PipelineCompare.ps1 source and target tenant'
         { & $script:Script -SourceExportPath 'S' -TargetExportPath 'T' -OutputPath (Join-Path $rig 'o') -ConfigPath (Join-Path $rig 'config') } | Should -Throw '*test hooks*'
     }
 }
+
+Describe 'pipelines\scripts\Invoke-PipelineCompare.ps1 from the Blueprint' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\src\PolicyEngine\PolicyEngine.psd1" -Force
+        $pin = InModuleScope PolicyEngine { Get-PEPinnedVersion -Name Microsoft365DSC }
+        $script:Rig = New-Rig
+        $export = Join-Path $script:Rig 'T'
+        New-Item -ItemType Directory -Path $export | Out-Null
+        Copy-Item (Join-Path $PSScriptRoot 'fixtures\export-log-filtered-single.txt') (Join-Path $export 'export.log')
+        Set-Content (Join-Path $export 'export.ps1') -Encoding utf8 -Value @"
+# Generated with Microsoft365DSC version $pin
+param (
+)
+
+Configuration Entra
+{
+    param (
+    )
+
+    `$OrganizationName = `$ConfigurationData.NonNodeData.OrganizationName
+
+    Import-DscResource -ModuleName 'Microsoft365DSC' -ModuleVersion '$pin'
+
+    Node localhost
+    {
+        AADConditionalAccessPolicy "AADConditionalAccessPolicy-one"
+        {
+            DisplayName = "Added by hand";
+            Ensure      = "Present";
+            State       = "enabled";
+        }
+    }
+}
+
+Entra -ConfigurationData .\ConfigurationData.psd1
+"@
+        $script:Blueprint = Join-Path $script:Rig 'Blueprint.json'
+        $wanted = [pscustomobject]@{ ResourceType = 'AADConditionalAccessPolicy'; Key = 'Required'; Workload = 'Entra ID'; TenantId = ''; Properties = @{ DisplayName = 'Required'; State = 'enabled' } }
+        Save-PEBlueprintFile -Path $script:Blueprint -Record $wanted -SourceTenant 'Prod' -SavedBy 'Test'
+        $env:PE_TEST_HOOKS = '1'
+        $script:Out = Join-Path $script:Rig 'out'
+        try
+        {
+            $script:Log = & $script:Script -SourceTenant Blueprint -TargetTenant Dev -TargetExportPath $export -OutputPath $script:Out -DevRun '102' `
+                -CompleteWorkloads AAD -ConfigPath (Join-Path $script:Rig 'config') -BlueprintPath $script:Blueprint 6>&1 3>&1 | Out-String
+        }
+        finally { Remove-Item Env:PE_TEST_HOOKS -ErrorAction SilentlyContinue }
+    }
+
+    It 'writes the report and puts Compliance in the summary' {
+        Get-Content (Join-Path $script:Out 'drift-report.html') -Raw | Should -Match '"Compliance":\{'
+        $summary = Get-Content (Join-Path $script:Out 'summary.json') -Raw | ConvertFrom-Json
+        $summary.SourceTenant | Should -Be 'Blueprint'
+        $summary.Compliance.BlueprintItems | Should -Be 1
+        $summary.Compliance.Matching | Should -Be 0
+        $summary.Compliance.Extras | Should -Be 1
+        $summary.DriftOpen | Should -Be 2
+        $script:Log | Should -Match 'Blueprint: 0 of 1'
+    }
+
+    It 'writes the findings and no configuration text' {
+        Join-Path $script:Out 'drift.json' | Should -Exist
+        Join-Path $script:Out 'drift.csv' | Should -Exist
+        @(Get-ChildItem -LiteralPath $script:Out -Recurse -Filter '*.ps1').Count | Should -Be 0
+    }
+}

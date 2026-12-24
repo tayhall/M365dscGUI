@@ -165,6 +165,8 @@ $expansions = [ordered]@{
     '__POOL_REF__'                     = @($(if ($vmImage) { "vmImage: '$vmImage'" } else { 'name: ${{ variables.poolName }}' }))
     # The tenants a picker offers; Prod only when it is set up. The service connection of a Prod target (an elseif between Dev and the default).
     '__TENANT_CHOICES__'               = @('- Dev', '- PreProd') + @($(if ($prodEnabled) { '- Prod' }))
+    # Compare's From also offers the Blueprint (blueprint\Blueprint.json); it is never a tenant to compare or change.
+    '__FROM_CHOICES__'                 = @('- Dev', '- PreProd') + @($(if ($prodEnabled) { '- Prod' })) + @('- Blueprint')
     # The values of the workload picker of the export, Tenant-Changes and Compare pipelines: Full (the default workloads) and each workload by prefix.
     # The pool of the tenant a run is for (To in Compare, tenant in Tenant changes): Dev uses Pool; Prod only when it is set up.
     # The pool of the tenant a run is for, as a pipeline variable named poolName (Compare: the To tenant; Tenant changes: the tenant).

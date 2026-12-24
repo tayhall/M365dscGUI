@@ -28,8 +28,12 @@
 param
 (
     # Folders holding export.ps1 (as written by tools\Export-M365DscTenant.ps1).
-    [Parameter(Mandatory)]
-    [string]$SourceExportPath,
+    [string]$SourceExportPath = '',
+
+    # Instead of a source export: blueprint\Blueprint.json, with the target tenant's token values (Get-PETokenMap). Only drift.json,
+    # drift.csv, Manual.json (empty) and summary.json are written: applying from the Blueprint is not built.
+    [string]$BlueprintPath = '',
+    [System.Collections.IDictionary]$ConfigValues = @{},
 
     [Parameter(Mandatory)]
     [string]$TargetExportPath,
@@ -80,14 +84,21 @@ $work = Join-Path $OutputPath 'work'
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
-foreach ($path in $SourceExportPath, $TargetExportPath)
+$useBlueprint = [bool]$BlueprintPath
+if (-not $useBlueprint -and -not $SourceExportPath) { throw 'Give -SourceExportPath or -BlueprintPath.' }
+foreach ($path in @($SourceExportPath, $TargetExportPath) | Where-Object { $_ })
 {
     if (-not (Test-Path -LiteralPath (Join-Path $path 'export.ps1'))) { throw "No export.ps1 in $path" }
 }
 
 $workloadData = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\Workloads.psd1')).Workloads)
 Write-Step 'Reading the source and target exports.'
-$sourceState = New-PEStateFromExport -Path (Resolve-Path -LiteralPath $SourceExportPath).ProviderPath -WarningAction SilentlyContinue
+if ($useBlueprint)
+{
+    $sourceState = (Get-PEBlueprintState -Path $BlueprintPath -Map $ConfigValues).State
+    $SourceTenantDomain = 'blueprint.invalid'
+}
+else { $sourceState = New-PEStateFromExport -Path (Resolve-Path -LiteralPath $SourceExportPath).ProviderPath -WarningAction SilentlyContinue }
 $targetState = New-PEStateFromExport -Path (Resolve-Path -LiteralPath $TargetExportPath).ProviderPath -AllowMissingLog -WarningAction SilentlyContinue
 Write-Step "Read the exports: $(@($sourceState.Records).Count) source records, $(@($targetState.Records).Count) target records."
 
@@ -126,6 +137,7 @@ function Invoke-ComparisonRun
         -SourceState $sourceState -TargetState $targetState -WarningAction SilentlyContinue
     # The findings stand on their own: if generating the configuration fails, the drift report is still written and the failure recorded.
     Write-Step "Comparison '$Name': generating the configuration."
+    if ($useBlueprint) { return [pscustomobject]@{ Findings = $run.Findings; Config = [pscustomobject]@{ Changes = $null; Removals = $null; Parts = @(); Manual = @() } } }
     try
     {
         $config = if ($SplitByType) { New-PEOfflineConfig -Tenant 'target' -DataRoot $root -SplitByType } else { New-PEOfflineConfig -Tenant 'target' -DataRoot $root }
@@ -189,7 +201,8 @@ Write-Step 'Wrote drift.json, drift.csv and Manual.json.'
 
 # Where the configurations go: one folder (Combined) or one per workload the source has records of, in the order of Workloads.psd1.
 $sets = [System.Collections.Generic.List[object]]::new()
-if ($MofLayout -eq 'Combined')
+if ($useBlueprint) { }
+elseif ($MofLayout -eq 'Combined')
 {
     $combinedDirectory = if ($ConfigurationFolder) { Join-Path $OutputPath $ConfigurationFolder } else { $OutputPath }
     Write-Configuration -Config $full.Config -Directory $combinedDirectory

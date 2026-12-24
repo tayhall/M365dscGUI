@@ -8,8 +8,8 @@
 #>
 param
 (
-    [Parameter(Mandatory)]
-    [string]$SourceExportPath,
+    # Not used when -SourceTenant is Blueprint.
+    [string]$SourceExportPath = '',
 
     [Parameter(Mandatory)]
     [string]$TargetExportPath,
@@ -32,7 +32,7 @@ param
     [string]$DevRun = '',
 
     # The two tenants compared: the target is brought in line with the source. Any pair gives an approvable report.
-    [ValidateSet('Dev', 'PreProd', 'Prod')]
+    [ValidateSet('Dev', 'PreProd', 'Prod', 'Blueprint')]
     [string]$SourceTenant = 'PreProd',
 
     [ValidateSet('Dev', 'PreProd', 'Prod')]
@@ -46,12 +46,13 @@ param
     # Test hooks (refused unless PE_TEST_HOOKS is 1, which the pipeline never sets): the config folder and the tools.
     [string]$ConfigPath = (Join-Path $PSScriptRoot '..\config'),
     [string]$CompareTool = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\Invoke-PEPipelineCompare.ps1'),
-    [string]$ReportTool = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\New-PEDriftReport.ps1')
+    [string]$ReportTool = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\New-PEDriftReport.ps1'),
+    [string]$BlueprintPath = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'blueprint\Blueprint.json')
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$usedHooks = @('ConfigPath', 'CompareTool', 'ReportTool' | Where-Object { $PSBoundParameters.ContainsKey($_) })
+$usedHooks = @('ConfigPath', 'CompareTool', 'ReportTool', 'BlueprintPath' | Where-Object { $PSBoundParameters.ContainsKey($_) })
 if ($usedHooks.Count -gt 0 -and $env:PE_TEST_HOOKS -ne '1')
 {
     throw "The parameter(s) $($usedHooks -join ', ') are test hooks and are only accepted when PE_TEST_HOOKS is 1. Nothing was done."
@@ -71,15 +72,28 @@ if (-not $PSBoundParameters.ContainsKey('CompleteWorkloads'))
 # Any pair of tenants: the target is whichever tenant is chosen as To, brought in line with From. Only its domain is needed: the comparison
 # reads the two exports and signs in to nothing.
 $target = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain -ConfigPath $ConfigPath
-# The source is another tenant: the engine needs its domain to know that, so ids that belong to one tenant are not shown as differences.
-$source = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $SourceTenant -Require TenantDomain -ConfigPath $ConfigPath
+$useBlueprint = $SourceTenant -eq 'Blueprint'
+if ($useBlueprint)
+{
+    # The Blueprint's tokens are filled from the target's own config; there is no source export or source tenant.
+    Import-Module (Join-Path $repoRoot 'src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
+    $sourceArguments = @{ BlueprintPath = $BlueprintPath; ConfigValues = (Get-PETokenMap -Config $target) }
+    if (-not (Test-Path -LiteralPath $BlueprintPath)) { Write-Host "There is no $BlueprintPath yet: everything in the tenant is shown as information." }
+}
+else
+{
+    if (-not $SourceExportPath) { throw '-SourceExportPath is needed when the source is a tenant.' }
+    # The source is another tenant: the engine needs its domain to know that, so ids that belong to one tenant are not shown as differences.
+    $source = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $SourceTenant -Require TenantDomain -ConfigPath $ConfigPath
+    $sourceArguments = @{ SourceExportPath = $SourceExportPath; SourceTenantDomain = $source.TenantDomain }
+}
 # A failure is put in the artifact (compare-error.txt) as well as the log, so the published DriftReport says why it is incomplete.
 New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
 try
 {
     & $CompareTool `
-        -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-        -TargetTenantDomain $target.TenantDomain -SourceTenantDomain $source.TenantDomain -CompleteWorkload $CompleteWorkloads -SplitByType -ConfigurationFolder Configurations
+        @sourceArguments -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
+        -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -SplitByType -ConfigurationFolder Configurations
 }
         catch
 {
@@ -105,16 +119,35 @@ $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $summaryPath -Enco
 
 # The HTML drift report: tick the items to apply, download approved.json. It records the two export run ids so Apply can fetch the very same
 # exports, so without numeric run ids (a manual run outside the pipeline) it is not built.
-if ($PreProdRun -match '\A\d{1,12}\z' -and $DevRun -match '\A\d{1,12}\z')
+if (($useBlueprint -or $PreProdRun -match '\A\d{1,12}\z') -and $DevRun -match '\A\d{1,12}\z')
 {
     # The report is an extra: if it cannot be built, the comparison, the configurations and the MOF files above are still good.
     Write-Host ('[{0:HH:mm:ss}] Building drift-report.html.' -f [datetime]::Now)
     try
     {
-        & $ReportTool `
-            -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
-            -TargetTenantDomain $target.TenantDomain -SourceTenantDomain $source.TenantDomain -CompleteWorkload $CompleteWorkloads -SourceRun $PreProdRun -TargetRun $DevRun `
-            -Tenant $TargetTenant.ToLowerInvariant() -SourceTenant $SourceTenant.ToLowerInvariant() -SourceLabel $SourceTenant -TargetLabel $TargetTenant
+        if ($useBlueprint)
+        {
+            & $ReportTool `
+                @sourceArguments -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
+                -TargetTenantDomain $target.TenantDomain -CompleteWorkload $CompleteWorkloads -TargetRun $DevRun `
+                -Tenant $TargetTenant.ToLowerInvariant() -TargetLabel $TargetTenant
+        }
+        else
+        {
+            & $ReportTool `
+                -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -OutputPath $OutputPath `
+                -TargetTenantDomain $target.TenantDomain -SourceTenantDomain $source.TenantDomain -CompleteWorkload $CompleteWorkloads -SourceRun $PreProdRun -TargetRun $DevRun `
+                -Tenant $TargetTenant.ToLowerInvariant() -SourceTenant $SourceTenant.ToLowerInvariant() -SourceLabel $SourceTenant -TargetLabel $TargetTenant
+        }
+        # Against the Blueprint, what counts as drift is the report's rule (extras outside the security areas are information).
+        $compliancePath = Join-Path $OutputPath 'compliance.json'
+        if ($useBlueprint -and (Test-Path -LiteralPath $compliancePath))
+        {
+            $result = Get-Content -LiteralPath $compliancePath -Raw | ConvertFrom-Json
+            $summary | Add-Member -NotePropertyName Compliance -NotePropertyValue $result.Compliance -Force
+            $summary.DriftOpen = $result.Drift
+            $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $summaryPath -Encoding utf8
+        }
     }
     catch
     {

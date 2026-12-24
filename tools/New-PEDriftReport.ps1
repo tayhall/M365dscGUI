@@ -112,6 +112,12 @@ try
     Write-Step 'Drift report: done.'
     $approvable = @($data.Items | Where-Object Approvable).Count
     $coverage = $data.Coverage
+    if ($data.Compliance)
+    {
+        # The pipeline adds this to summary.json.
+        $drift = $data.Totals.Missing + $data.Totals.Different + $data.Totals.OnlyTarget + $data.Totals.Other
+        @{ Compliance = $data.Compliance; Drift = $drift } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputPath 'compliance.json') -Encoding utf8
+    }
     if ($data.Compliance) { "Blueprint: $($data.Compliance.Matching) of $($data.Compliance.BlueprintItems) item(s) match$(if ($null -ne $data.Compliance.Percent) { " ($($data.Compliance.Percent)%)" }), $($data.Compliance.Extras) extra(s) in security areas, $($data.Compliance.NotAssessed) not assessed" }
     "Drift report: $(@($data.Items | Where-Object { -not $_.Suppressed -and -not $_.NotCompared -and -not $_.Information }).Count) drift items, $approvable approvable; $($data.Totals.Suppressed) suppressed as expected differences; $($coverage.TypesNotCompared) of $($coverage.TypesSeen) types not compared ($report)"
 }

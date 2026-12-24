@@ -308,9 +308,11 @@ Describe 'the Compare pipeline with a From and a To picker' {
         $script:CProd = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod' })) 'Compare-PreProd-to-Dev.yaml') -Raw
     }
 
-    It 'has from and to pickers: Dev and PreProd, and Prod only when Prod is set up' {
-        foreach ($name in 'from', 'to') { $script:C | Should -Match "(?s)  - name: $name\b.*?values:\s+- Dev\s+- PreProd\s+  - name:" }
-        foreach ($name in 'from', 'to') { $script:CProd | Should -Match "(?s)  - name: $name\b.*?values:\s+- Dev\s+- PreProd\s+- Prod\s+  - name:" }
+    It 'has from and to pickers: Dev and PreProd, and Prod only when Prod is set up; only From offers the Blueprint' {
+        $script:C | Should -Match "(?s)  - name: from\b.*?values:\s+- Dev\s+- PreProd\s+- Blueprint\s+  - name:"
+        $script:CProd | Should -Match "(?s)  - name: from\b.*?values:\s+- Dev\s+- PreProd\s+- Prod\s+- Blueprint\s+  - name:"
+        $script:C | Should -Match "(?s)  - name: to\b.*?values:\s+- Dev\s+- PreProd\s+  - name:"
+        $script:CProd | Should -Match "(?s)  - name: to\b.*?values:\s+- Dev\s+- PreProd\s+- Prod\s+  - name:"
         $script:C | Should -Not -Match '(?<!Pre)Prod\b'
     }
 
@@ -346,6 +348,15 @@ Describe 'the Compare pipeline with a From and a To picker' {
         $script:C | Should -Match "definition: '\$\(FROM_DEFINITION_ID\)'"
         $script:C | Should -Match "pipelineId: '\$\(TO_RUN\)'"
         $script:C | Should -Match "artifactName: '\$\(TO_ARTIFACT_NAME\)'"
+    }
+
+    It 'looks up and downloads a From export only when From is a tenant' {
+        $guard = [regex]::Escape("- `${{ if ne(parameters.from, 'Blueprint') }}:")
+        foreach ($step in "Find the From export", 'Download the From export')
+        {
+            $script:C | Should -Match "(?s)$guard(?:(?!\n      - (?:pwsh|task|publish|`\`$)).)*?displayName: $step"
+        }
+        $script:C | Should -Match "(?s)if ne\(parameters\.from, 'Blueprint'\) \}\}:\s+PE_FROM_RUN: \`$\(FROM_RUN\)"
     }
 
     It 'stops before any lookup when both sides are the same tenant' {

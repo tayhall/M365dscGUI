@@ -1,6 +1,6 @@
 # Design: the Blueprint, and drift of a tenant against it
 
-Status: draft for approval (2026-12-24). The builder check's three questions are decided (see Decisions).
+Status: approved (2026-12-24). Plan: `docs/superpowers/plans/2026-12-24-blueprint.md`. The builder check's three questions are decided (see Decisions).
 
 ## Intent
 

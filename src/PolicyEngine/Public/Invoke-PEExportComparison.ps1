@@ -106,5 +106,7 @@ function Invoke-PEExportComparison
     Write-PEProgress "Comparing $(@($blueprint.Records).Count) source records with $(@($check.State.Records).Count) target records..."
     $findings = @(Compare-PEState -Blueprint $blueprint -Target $check.State -Decisions @($Decision) -WarningAction SilentlyContinue)
     Write-PEProgress "Compared: $($findings.Count) findings."
-    [pscustomobject]@{ Findings = $findings; Check = $check; Blueprint = $blueprint; DataRoot = $DataRoot; SourceState = $SourceState }
+    # TargetNotChecked and TargetExportLog: what the target's export.log says was not read. The upload check above does not see the log.
+    [pscustomobject]@{ Findings = $findings; Check = $check; Blueprint = $blueprint; DataRoot = $DataRoot; SourceState = $SourceState
+        TargetNotChecked = @($targetState.NotChecked | Where-Object { $null -ne $_ }); TargetExportLog = [string]$targetState.Meta.ExportLog }
 }

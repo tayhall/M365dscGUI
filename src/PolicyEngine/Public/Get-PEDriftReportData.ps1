@@ -96,6 +96,24 @@ function Get-PEDriftReportData
         foreach ($type in $MustBeEmpty) { [void]$managedTypes.Add($type) }
     }
 
+    # Against a Blueprint, a type the target did not read says nothing: its findings are replaced by one 'not compared' entry. Not read =
+    # failed or incomplete in export.log, or a 'must be empty' type with nothing to show it was read.
+    $unread = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($BlueprintMode)
+    {
+        foreach ($entry in @($Comparison.TargetNotChecked | Where-Object { $null -ne $_ })) { $unread[[string]$entry.ResourceType] = "the export did not read it: $($entry.Reason)" }
+        $targetTypes = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Comparison.Check.State.Records | ForEach-Object { [string]$_.ResourceType }), [System.StringComparer]::OrdinalIgnoreCase)
+        $targetWorkloads = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Comparison.Check.State.Records | ForEach-Object { [string]$_.Workload }), [System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($type in $MustBeEmpty)
+        {
+            if ($unread.ContainsKey($type) -or $targetTypes.Contains($type)) { continue }
+            if (-not $targetWorkloads.Contains([string](Get-PEWorkload -ResourceType $type)) -or $Comparison.TargetExportLog -eq 'missing')
+            {
+                $unread[$type] = 'marked must be empty, but nothing shows this export read it'
+            }
+        }
+    }
+
     # Pass 1: one entry per open finding; the cheap rules decide some of them, the rest wait for the engine.
     $entries = [System.Collections.Generic.List[object]]::new()
     $recordCountOfType = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -117,6 +135,7 @@ function Get-PEDriftReportData
         $information = $false
         if ($BlueprintMode)
         {
+            if ($unread.ContainsKey([string]$finding.ResourceType)) { continue }
             # Noise rules keep other people's objects out of the extras. An item the Blueprint lists was picked on purpose: its drift shows.
             if ($suppressed -and $inBlueprint.Contains("$($finding.ResourceType)|$key")) { $suppressed = $false }
             # An item the tenant has no token value for is listed once, below, as not compared.
@@ -165,19 +184,11 @@ function Get-PEDriftReportData
         $entries.Add([pscustomobject]@{ Finding = $finding; Kind = $kind; Action = $action; Key = $key; Ask = $ask; Approvable = $false; Reason = $reason
                 NotCompared = (-not $suppressed -and $kind -in 'Excluded', 'NotChecked', 'NotAvailable'); Suppressed = $suppressed; Cause = $cause; Information = $information; ItemOnly = $false })
     }
-    # A 'must be empty' type whose workload the target export holds nothing of was not read, so nothing says it is empty.
-    $unreadEmpty = @()
-    if ($BlueprintMode)
+    foreach ($type in $unread.get_Keys())
     {
-        $targetWorkloads = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Comparison.Check.State.Records | ForEach-Object { [string]$_.Workload }), [System.StringComparer]::OrdinalIgnoreCase)
-        $reported = [System.Collections.Generic.HashSet[string]]::new([string[]]@($entries | Where-Object NotCompared | ForEach-Object { [string]$_.Finding.ResourceType }), [System.StringComparer]::OrdinalIgnoreCase)
-        $unreadEmpty = @($MustBeEmpty | Where-Object { -not $reported.Contains($_) -and -not $targetWorkloads.Contains([string](Get-PEWorkload -ResourceType $_)) })
-    }
-    foreach ($type in $unreadEmpty)
-    {
-        $finding = [pscustomobject]@{ ResourceType = [string]$type; Workload = (Get-PEWorkload -ResourceType $type); Differences = @(); BlueprintRecord = $null; TargetRecord = $null }
+        $finding = [pscustomobject]@{ ResourceType = $type; Workload = (Get-PEWorkload -ResourceType $type); Differences = @(); BlueprintRecord = $null; TargetRecord = $null }
         $entries.Add([pscustomobject]@{ Finding = $finding; Kind = 'NotChecked'; Action = $null; Key = $null; Ask = $false; Approvable = $false
-                Reason = 'marked must be empty, but nothing of its workload is in this export'; NotCompared = $true; Suppressed = $false; Cause = $null; Information = $false; ItemOnly = $false })
+                Reason = $unread[$type]; NotCompared = $true; Suppressed = $false; Cause = (Get-PEGapCause -Kind 'NotChecked' -Hint $unread[$type] -RecordCount 0); Information = $false; ItemOnly = $false })
     }
     foreach ($item in $Unresolved)
     {

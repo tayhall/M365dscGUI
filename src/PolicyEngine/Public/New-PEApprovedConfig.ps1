@@ -206,7 +206,7 @@ function New-PEApprovedConfig
                 $theirs = Get-PEPropertyBag -Record $finding.TargetRecord
                 foreach ($name in $kept) { $effective[$name] = $theirs[$name] }
             }
-            if ([string]$effective['State'] -ne 'enabled' -or (Test-PEPolicyExclusionPresent -Policy ([pscustomobject]@{ Properties = $effective }) -RawRecord $raw)) { continue }
+            if ([string]$effective['State'] -ne 'enabled' -or (Test-PEPolicyExclusionPresent -Policy ([pscustomobject]@{ Properties = $effective }) -RawRecord $raw -UsersUnread:($partly -contains 'AADUser'))) { continue }
             $unreadable = @(@{ Property = 'ExcludeGroups'; Type = 'AADGroup' }, @{ Property = 'ExcludeUsers'; Type = 'AADUser' } | Where-Object { @($effective[$_.Property] | Where-Object { $_ }).Count -and $partly -contains $_.Type } | ForEach-Object { $_.Type })
             $why = ''
             if ($unreadable.Count) { $why = "whether anybody is excluded cannot be told: $($unreadable -join ', ') was not read completely by the export; export the tenant again" }

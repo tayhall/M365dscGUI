@@ -67,6 +67,7 @@ stages:
           # The very exports the list was reviewed against, by run id (the list pins them by hash too).
           - task: DownloadPipelineArtifact@2
             displayName: Download the source export the list names
+            condition: and(succeeded(), ne(variables['SOURCE_TENANT'], 'Blueprint'))
             inputs:
               buildType: 'specific'
               project: '$(System.TeamProjectId)'
@@ -158,6 +159,7 @@ stages:
 
                 - task: DownloadPipelineArtifact@2
                   displayName: Download the source export the list names
+                  condition: and(succeeded(), ne(variables['SOURCE_TENANT'], 'Blueprint'))
                   inputs:
                     buildType: 'specific'
                     project: '$(System.TeamProjectId)'

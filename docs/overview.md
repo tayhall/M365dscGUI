@@ -12,6 +12,8 @@ Microsoft365DSC exports a tenant and applies a configuration to it. This repo ad
 4. **Tenant changes**: what changed in one tenant between two of its own exports, with a revert and a promote configuration.
 5. **Security check** (optional): a read-only gap report over the raw `export.json` of a tenant's latest export, run by the separate `dscthreat` project (Rego rules, report-only by default). See `pipelines/README.md`.
 
+**Blueprint.** `blueprint/Blueprint.json` (in the Azure DevOps repo only, changed by pull request) is the approved standard: a chosen set of items with tenant values written as `{{Name}}`. Compare with `from = Blueprint` shows how far a tenant is from it, the drift report of the Blueprint's source tenant can pick and save a new file, and an approved list made from a Blueprint report is applied like any other. See `pipelines/README.md`.
+
 ## Folder structure
 
 | Path | What it holds |

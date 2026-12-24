@@ -14,7 +14,9 @@ function Test-PEPolicyExclusionPresent
     param
     (
         [Parameter(Mandatory)] [object]$Policy,
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$RawRecord
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$RawRecord,
+        # The export failed to read users: none of them can be taken on trust.
+        [switch]$UsersUnread
     )
 
     $bag = Get-PEPropertyBag -Record $Policy
@@ -26,7 +28,7 @@ function Test-PEPolicyExclusionPresent
     if ($users.Count)
     {
         $exported = @($RawRecord | Where-Object { $_.ResourceType -eq 'AADUser' } | ForEach-Object { [string]$_.Properties['UserPrincipalName'] })
-        if ($exported.Count -eq 0 -or @($users | Where-Object { $_ -in $exported }).Count) { return $true }
+        if (($exported.Count -eq 0 -and -not $UsersUnread) -or @($users | Where-Object { $_ -in $exported }).Count) { return $true }
     }
     $groups = @($bag['ExcludeGroups'] | Where-Object { $_ })
     foreach ($record in $RawRecord)

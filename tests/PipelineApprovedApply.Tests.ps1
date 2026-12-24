@@ -10,11 +10,12 @@ BeforeAll {
         foreach ($d in 'fakes', 'cfg', 'approvals', 'scenario', 'out') { New-Item -ItemType Directory -Path (Join-Path $root $d) -Force | Out-Null }
         $fakes = Join-Path $root 'fakes'
         Set-Content (Join-Path $fakes 'Build.ps1') -Value @'
-param ($ListPath, $SourceExportPath, $TargetExportPath, $TargetTenantDomain, $OutputPath, $MaxAgeDays, $ApplicationId, $CertificateThumbprint, $OrganizationName, $ExpectedTenant, $ExpectedSourceTenant)
+param ($ListPath, $SourceExportPath, $TargetExportPath, $TargetTenantDomain, $OutputPath, $MaxAgeDays, $ApplicationId, $CertificateThumbprint, $OrganizationName, $ExpectedTenant, $ExpectedSourceTenant, $SourceTenantDomain, $BlueprintPath, $TokenMap)
 Add-Content $env:PE_FAKE_LOG "build thumb=$CertificateThumbprint app=$ApplicationId"
 Add-Content $env:PE_FAKE_LOG "build tenants expected=$ExpectedTenant source=$ExpectedSourceTenant domain=$TargetTenantDomain org=$OrganizationName"
 if ($env:PE_FAKE_BUILD_FAIL) { throw 'the export is not complete (fake)' }
 Add-Content $env:PE_FAKE_LOG "paths src=$SourceExportPath tgt=$TargetExportPath"
+if ($BlueprintPath) { Add-Content $env:PE_FAKE_LOG "blueprint $(Split-Path $BlueprintPath -Leaf) domain=$($TokenMap['TenantDomain'])" }
 New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
 Copy-Item -Path (Join-Path $env:PE_FAKE_BUILD_DIR '*') -Destination $OutputPath -Recurse -Force
 '@
@@ -414,3 +415,27 @@ Describe 'pipelines\scripts\Invoke-PipelineApprovedApply.ps1 hardening' {
         (Get-Log $w)[-1] | Should -Be 'disconnect dev Writer'
     }
 }
+
+Describe 'pipelines\scripts\Invoke-PipelineApprovedApply.ps1 with a Blueprint list' {
+    It 'needs no source export and gives the build the Blueprint and the target''s values' {
+        $w = New-World
+        Set-Scenario $w @((Row Create 'Finance' 'PE_AADGroup_Changes')) @{}
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $w.Root 'exp\dev')
+        Set-Content (Join-Path $w.Root 'exp\dev\export.ps1') -Value '# x'
+        $null = & $script:Script -ListPath (Join-Path $w.Root 'approvals\a.json') -TargetTenant Dev -SourceTenant Blueprint -TargetExportPath (Join-Path $w.Root 'exp\dev') `
+            -BlueprintPath (Join-Path $w.Root 'Blueprint.json') -OutputPath $w.Out -Mode Test -ApprovalsRoot (Join-Path $w.Root 'approvals') -ConfigPath (Join-Path $w.Root 'cfg') `
+            -BuildScript (Join-Path $w.Root 'fakes\Build.ps1') -LcmScript (Join-Path $w.Root 'fakes\Lcm.ps1') -LcmHost $script:Pwsh `
+            -ConnectScript (Join-Path $w.Root 'fakes\Connect.ps1') -DisconnectScript (Join-Path $w.Root 'fakes\Disconnect.ps1') 6>&1 3>$null
+        $log = (Get-Log $w) -join "`n"
+        $log | Should -Match 'source=blueprint'
+        $log | Should -Match 'blueprint Blueprint\.json domain=contoso-dev\.onmicrosoft\.com'
+        $log | Should -Match 'paths src= tgt='
+    }
+
+    It 'still needs a source export for a tenant source' {
+        $w = New-World
+        { & $script:Script -ListPath (Join-Path $w.Root 'approvals\a.json') -TargetTenant Dev -SourceTenant PreProd -TargetExportPath $w.Root -OutputPath $w.Out `
+                -ApprovalsRoot (Join-Path $w.Root 'approvals') -ConfigPath (Join-Path $w.Root 'cfg') } | Should -Throw '*SourceExportPath*'
+    }
+}
+

@@ -9,7 +9,7 @@ BeforeAll {
         $root = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-ah-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path (Join-Path $root 'approvals') -Force | Out-Null
         $side = { param ($run) @{ Run = $run; ExportedAt = '2026-11-03T10:00:00Z'; Fingerprint = ('a' * 64) } }
-        $list = New-PEApprovedList -Tenant $Tenant -SourceTenant $SourceTenant -ApprovedBy 'andrew' -Source (& $side '4711') -Target (& $side '4712') -ModuleVersion '2.26.1104.1' `
+        $list = New-PEApprovedList -Tenant $Tenant -SourceTenant $SourceTenant -ApprovedBy 'andrew' -Source (& $side $(if ($SourceTenant -eq 'blueprint') { '0' } else { '4711' })) -Target (& $side '4712') -ModuleVersion '2.26.1104.1' `
             -Item @(@{ Action = 'Create'; ResourceType = 'AADGroup'; Key = 'Finance'; ExcludedProperties = @() })
         $path = Join-Path $root 'approvals\a.json'
         Save-PEApprovedList -List $list -Path $path
@@ -76,6 +76,15 @@ Describe 'pipelines\scripts\Read-ApprovedList.ps1' {
         $out | Should -Contain '##vso[task.setvariable variable=SOURCE_ARTIFACT]ProdExport'
     }
 
+    It 'a Blueprint list sets SOURCE_TENANT Blueprint and no source run' {
+        $a = New-Approvals -SourceTenant 'blueprint'
+        $env:BUILD_SOURCEBRANCH = 'refs/heads/main'
+        $out = @(& (Join-Path $script:Dir 'Read-ApprovedList.ps1') -ListPath $a.List -TargetTenant Dev -ApprovalsRoot $a.Approvals 6>&1 | ForEach-Object { "$_" })
+        $out | Should -Contain '##vso[task.setvariable variable=SOURCE_TENANT]Blueprint'
+        $out | Should -Contain '##vso[task.setvariable variable=SOURCE_RUN]0'
+        $out | Should -Contain '##vso[task.setvariable variable=TARGET_RUN]4712'
+    }
+
     It 'refuses a list that is for another tenant than the pipeline run applies to, before anything is downloaded' {
         $a = New-Approvals -Tenant 'preprod' -SourceTenant 'prod'
         $env:BUILD_SOURCEBRANCH = 'refs/heads/main'
@@ -122,6 +131,15 @@ Describe 'pipelines\scripts\New-ExportRetentionLease.ps1' {
         @($body | Where-Object runId -EQ 4712).definitionId | Should -Be 22
         $body[0].daysValid | Should -Be 60
         $body[0].protectPipeline | Should -BeFalse
+        Remove-Variable -Name PERetentionCalls -Scope Global
+    }
+
+    It 'keeps only the target run when the source is the Blueprint (run 0)' {
+        $env:SYSTEM_COLLECTIONURI = 'https://dev.azure.com/contoso/'; $env:SYSTEM_TEAMPROJECT = 'Platform'; $env:SYSTEM_ACCESSTOKEN = 'token-not-logged'
+        $global:PERetentionCalls = [System.Collections.Generic.List[object]]::new()
+        Mock Invoke-RestMethod { $global:PERetentionCalls.Add($Body) }
+        & (Join-Path $script:Dir 'New-ExportRetentionLease.ps1') -SourceRun 0 -TargetRun 4712 -SourceDefinitionId 0 -TargetDefinitionId 22 6>&1 | Out-Null
+        @(($global:PERetentionCalls[0] | ConvertFrom-Json).runId) | Should -Be @(4712)
         Remove-Variable -Name PERetentionCalls -Scope Global
     }
 
@@ -208,6 +226,14 @@ Describe 'pipelines\scripts\Resolve-ExportPipelineIds.ps1' {
         Mock Invoke-RestMethod { [pscustomobject]@{ value = @([pscustomobject]@{ id = 3; name = 'Dev' }) } } -ParameterFilter { $Uri -match 'name=Dev&' }
         $out = @(& $script:Script -PreProdName 'Pre' -DevName 'Dev' -Require 'Blueprint,Dev' 6>&1 | ForEach-Object { "$_" }) -join "`n"
         $out | Should -Match 'EXPORT_TENANT_MAP\]Dev=3'
+    }
+
+    It 'gives a Blueprint source the export id 0' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ value = @() } } -ParameterFilter { $Uri -match 'name=Pre&' }
+        Mock Invoke-RestMethod { [pscustomobject]@{ value = @([pscustomobject]@{ id = 3; name = 'Dev' }) } } -ParameterFilter { $Uri -match 'name=Dev&' }
+        $out = @(& $script:Script -PreProdName 'Pre' -DevName 'Dev' -Require 'Blueprint,Dev' -SourceTenant Blueprint -TargetTenant Dev 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        $out | Should -Match 'variable=SOURCE_EXPORT_ID\]0'
+        $out | Should -Match 'variable=TARGET_EXPORT_ID\]3'
     }
 
     It 'a required tenant whose pipeline is missing stops, naming the pipeline' {

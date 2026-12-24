@@ -88,6 +88,11 @@ Describe 'pipelines\scripts\New-PipelineYaml.ps1 and the approved-apply pipeline
         $text | Should -Match 'ApprovedApplyReport'
     }
 
+    It 'the source download is conditional: a Blueprint list has no source export, in both stages' {
+        $text = Get-ApplyText (New-Yaml (New-Settings))
+        ([regex]::Matches($text, "(?m)displayName: Download the source export the list names\r?\n\s+condition: and\(succeeded\(\), ne\(variables\['SOURCE_TENANT'\], 'Blueprint'\)\)")).Count | Should -Be 2
+    }
+
     It 'needs no pipeline ids, and ignores them (with a warning) when an old settings file still has them' {
         $out = New-Yaml (New-Settings)
         (Test-Path (Join-Path $out 'Apply-Approved-Dev.yaml')) | Should -BeTrue

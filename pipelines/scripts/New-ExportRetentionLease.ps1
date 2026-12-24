@@ -37,10 +37,11 @@ try
     $project = [string]$env:SYSTEM_TEAMPROJECT
     if (-not $collection -or -not $project -or -not $env:SYSTEM_ACCESSTOKEN) { throw 'SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT or the access token is not available (map System.AccessToken into the step).' }
     $uri = "$collection/$([System.Uri]::EscapeDataString($project))/_apis/build/retention/leases?api-version=7.1"
-    $body = ConvertTo-Json -InputObject @(
+    # Run 0 is the Blueprint: a file in the repo, with no run to keep.
+    $body = ConvertTo-Json -InputObject @(@(
         [ordered]@{ daysValid = $DaysValid; definitionId = [int]$SourceDefinitionId; ownerId = 'approved-apply'; protectPipeline = $false; runId = [int]$SourceRun }
         [ordered]@{ daysValid = $DaysValid; definitionId = [int]$TargetDefinitionId; ownerId = 'approved-apply'; protectPipeline = $false; runId = [int]$TargetRun }
-    ) -Compress
+    ) | Where-Object { $_.runId -ne 0 }) -Compress
     Invoke-RestMethod -Method Post -Uri $uri -Body $body -ContentType 'application/json' -Headers @{ Authorization = "Bearer $($env:SYSTEM_ACCESSTOKEN)" } | Out-Null
     "Retention: export runs $SourceRun and $TargetRun are kept for $DaysValid days."
 }

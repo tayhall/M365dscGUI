@@ -303,7 +303,7 @@ One Compare pipeline with From and To pickers over Dev, PreProd and Prod; design
 ## Blueprint: the approved standard (2026-12-24)
 
 Compare has `Blueprint` as a **From** choice: the To tenant against `blueprint\Blueprint.json` of the Azure DevOps repo (never this repo: it
-holds tenant configuration). Read only. Design: `docs\superpowers\specs\2026-12-24-blueprint-design.md`.
+holds tenant configuration). Design: `docs\superpowers\specs\2026-12-24-blueprint-design.md`.
 
 First live runs (100 Blueprint to Dev, 101 Blueprint to PreProd): a 19 item test Blueprint saved from the Dev export (4 Conditional Access
 policies, 4 named locations, `sg-*` and `PE-DEMO-*` groups) read 100% on both; PreProd holds the same demo set. Drift detection was checked on
@@ -315,6 +315,15 @@ rule never hides an item the Blueprint lists, and any drift keeps the figure und
 The report's Edit Blueprint screen was checked in a browser on the full Dev export (opens in about 8 s; 153 types): ticking all `Global` matches and saving
 gave a 135 item file that reads back, with the 19 earlier records unchanged. It is offered only when To is `BlueprintSourceTenant` (ADO: `Dev` while
 testing). Not yet done: a real Blueprint change saved from the page and merged by pull request.
+
+Applying: a Blueprint report makes an approved list (`SourceTenant` `blueprint`, run 0) that `Apply-Approved-<To>` builds from the file on the
+default branch. Where it is stricter than the design:
+
+- The list's fingerprint covers the tenant's `Values` as well as the file, so a config change needs a new approval.
+- An update that would leave an enforced Conditional Access policy with nobody excluded is skipped (the design said report-only, which would
+  switch enforcement off). A policy whose only exclusions are roles or guest types counts as excluding nobody.
+- If users or groups were not read completely and the lockout rule depends on them, the policy is skipped. If users were not exported at all,
+  an excluded user is taken on trust.
 
 Open:
 

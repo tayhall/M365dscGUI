@@ -326,4 +326,16 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         $r.Items[0].Reason | Should -BeLike '*BreakGlass*'
         @($r.Configs).Count | Should -Be 0
     }
+
+    It 'skips rather than trusts an excluded user when the export failed to read users' {
+        $file = New-BlueprintFile -Block (New-Policy 'P')
+        $export = New-Export -Block (New-Group 'Other'), (New-Policy 'Z')
+        $cross = [string][char]0x274C
+        Set-Content -LiteralPath (Join-Path $export 'export.log') -Encoding utf8 -Value "[1/1] Extracting [AADUser] using {CertificateThumbprint}...`n    |---[1/1] x$cross`n    An error occurred while exporting resource {AADUser}: Access denied.`n"
+        $r = New-PEApprovedConfig -List (New-BlueprintList $file @(Approve Create AADConditionalAccessPolicy P) $export) -BlueprintPath $file -TokenMap $script:Dev -TargetExportPath $export `
+            -TargetTenantDomain 'fabrikam.onmicrosoft.com' -DataRoot (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) -CompleteWorkload 'AAD' -WarningAction SilentlyContinue
+        $r.Items[0].Outcome | Should -Be 'Skipped'
+        $r.Items[0].Reason | Should -BeLike '*AADUser*export*'
+    }
 }
+

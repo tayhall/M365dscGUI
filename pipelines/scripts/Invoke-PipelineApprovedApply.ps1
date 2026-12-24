@@ -31,12 +31,12 @@ param
     [string]$TargetTenant,
 
     [Parameter(Mandatory)]
-    [ValidateSet('Dev', 'PreProd', 'Prod')]
+    [ValidateSet('Dev', 'PreProd', 'Prod', 'Blueprint')]
     [string]$SourceTenant,
 
     # The <Tenant>Export artifact folders of the export runs the list names (source = the reference, target = the tenant being changed).
-    [Parameter(Mandatory)]
-    [string]$SourceExportPath,
+    # Not used when the source is the Blueprint.
+    [string]$SourceExportPath = '',
 
     [Parameter(Mandatory)]
     [string]$TargetExportPath,
@@ -72,6 +72,7 @@ param
     [int]$RetryWaitSeconds = 45,
 
     # ---- Test hooks: the defaults are the real scripts. The pipeline never sets these. ----
+    [string]$BlueprintPath = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'blueprint\Blueprint.json'),
     [string]$ApprovalsRoot = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'approvals'),
     [string]$ConfigPath = (Join-Path $PSScriptRoot '..\config'),
     [string]$BuildScript = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tools\Invoke-PEApprovedBuild.ps1'),
@@ -84,7 +85,7 @@ param
 $ErrorActionPreference = 'Stop'
 # The test hook parameters exist so the whole run can be tested offline. They swap the scripts that run against the target and the folder the
 # location guard checks, so they are refused unless the environment variable PE_TEST_HOOKS is 1 (the pipeline never sets it).
-$usedHooks = @('ApprovalsRoot', 'ConfigPath', 'BuildScript', 'LcmScript', 'LcmHost', 'ConnectScript', 'DisconnectScript' | Where-Object { $PSBoundParameters.ContainsKey($_) })
+$usedHooks = @('BlueprintPath', 'ApprovalsRoot', 'ConfigPath', 'BuildScript', 'LcmScript', 'LcmHost', 'ConnectScript', 'DisconnectScript' | Where-Object { $PSBoundParameters.ContainsKey($_) })
 if ($usedHooks.Count -gt 0 -and $env:PE_TEST_HOOKS -ne '1')
 {
     throw "The parameter(s) $($usedHooks -join ', ') are test hooks and are only accepted when PE_TEST_HOOKS is 1. Nothing was done."
@@ -92,6 +93,8 @@ if ($usedHooks.Count -gt 0 -and $env:PE_TEST_HOOKS -ne '1')
 $withRemovals = ($IncludeRemovals -eq 'True')
 if ($SourceTenant -eq $TargetTenant) { throw "The source and the target are both ${TargetTenant}: a tenant cannot be brought in line with itself. Nothing was done." }
 $targetSlug = $TargetTenant.ToLowerInvariant()
+$fromBlueprint = $SourceTenant -eq 'Blueprint'
+if (-not $fromBlueprint -and -not $SourceExportPath) { throw "Give -SourceExportPath, the $SourceTenant export. Nothing was done." }
 
 # G9: only from the default branch, only a list that was committed to the approvals folder. Before any tenant access.
 $listFull = & (Join-Path $PSScriptRoot 'Test-ApprovalLocation.ps1') -ListPath $ListPath -ApprovalsRoot $ApprovalsRoot -DefaultBranch $DefaultBranch
@@ -104,12 +107,22 @@ $resolveExport = {
     if (Test-Path -LiteralPath (Join-Path $inner 'export.ps1')) { return $inner }
     throw "No export.ps1 in the $label export download folder $path (or in $inner). Check the download step for the $artifact artifact. Nothing was done."
 }
-$SourceExportPath = & $resolveExport $SourceExportPath "${SourceTenant}Export" $SourceTenant
+if (-not $fromBlueprint) { $SourceExportPath = & $resolveExport $SourceExportPath "${SourceTenant}Export" $SourceTenant }
 $TargetExportPath = & $resolveExport $TargetExportPath "${TargetTenant}Export" $TargetTenant
 
 $target = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $TargetTenant -Require TenantDomain, WriterAppId -ConfigPath $ConfigPath
 # The source export's tenant, so the build sees the same drift as the drift report (ids that belong to one tenant are not differences).
-$source = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $SourceTenant -Require TenantDomain -ConfigPath $ConfigPath
+if ($fromBlueprint)
+{
+    # The Blueprint on this branch (the default branch, checked above), filled in with the target's own values.
+    Import-Module (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
+    $sourceArguments = @{ BlueprintPath = $BlueprintPath; TokenMap = (Get-PETokenMap -Config $target) }
+}
+else
+{
+    $source = & (Join-Path $PSScriptRoot 'Get-PipelineConfig.ps1') -Environment $SourceTenant -Require TenantDomain -ConfigPath $ConfigPath
+    $sourceArguments = @{ SourceExportPath = $SourceExportPath; SourceTenantDomain = $source.TenantDomain }
+}
 
 # The Exchange organization name is the tenant's onmicrosoft.com domain unless the config file says otherwise.
 $organizationName = if ($target.OrganizationName -and $target.OrganizationName -notmatch 'CHANGE-ME') { $target.OrganizationName } else { $target.TenantDomain }
@@ -117,9 +130,9 @@ $thumbprint = & $ConnectScript -Environment $TargetTenant -Role Writer -Thumbpri
 
 # The output folder is created by the build, after its guards have held: a run that is stopped leaves nothing behind.
 $buildPath = Join-Path $OutputPath 'build'
-& $BuildScript -ListPath $listFull -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -TargetTenantDomain $target.TenantDomain `
+& $BuildScript -ListPath $listFull @sourceArguments -TargetExportPath $TargetExportPath -TargetTenantDomain $target.TenantDomain `
     -OutputPath $buildPath -MaxAgeDays $MaxAgeDays -ApplicationId $target.WriterAppId -CertificateThumbprint $thumbprint -OrganizationName $organizationName `
-    -ExpectedTenant $targetSlug -ExpectedSourceTenant $SourceTenant.ToLowerInvariant() -SourceTenantDomain $source.TenantDomain
+    -ExpectedTenant $targetSlug -ExpectedSourceTenant $SourceTenant.ToLowerInvariant()
 
 New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
 $OutputPath = (Resolve-Path -LiteralPath $OutputPath).ProviderPath

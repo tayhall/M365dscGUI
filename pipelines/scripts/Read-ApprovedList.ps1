@@ -31,12 +31,14 @@ $list = Read-PEApprovedList -Path $full
 
 # The slug of a list (lowercase) to the name the pipelines use for the tenant.
 $names = @{ dev = 'Dev'; preprod = 'PreProd'; prod = 'Prod' }
+# A list made against the Blueprint has no source export (its run is 0): the source is blueprint\Blueprint.json.
 $sourceSlug = if ($null -ne $list.PSObject.Properties['SourceTenant']) { [string]$list.SourceTenant } else { 'preprod' }
 foreach ($slug in $sourceSlug, [string]$list.Tenant)
 {
+    if ($slug -ceq 'blueprint' -and $slug -ceq $sourceSlug) { continue }
     if (-not $names.ContainsKey($slug)) { throw "The approved list names the tenant '$slug', which is not one of dev, preprod, prod. Nothing was done." }
 }
-$source = $names[$sourceSlug]
+$source = if ($sourceSlug -ceq 'blueprint') { 'Blueprint' } else { $names[$sourceSlug] }
 $target = $names[[string]$list.Tenant]
 if ($target -cne $TargetTenant)
 {
@@ -45,7 +47,8 @@ if ($target -cne $TargetTenant)
 
 "Approved list $(Split-Path $full -Leaf): approved by $($list.ApprovedBy) at $($list.CreatedUtc); $source to $target; $(@($list.Items).Count) item(s)"
 @($list.Counts) | ForEach-Object { "  $($_.Action) $($_.Count) $($_.ResourceType)" }
-"$source export run $($list.Source.Run) (exported $($list.Source.ExportedAt)); $target export run $($list.Target.Run) (exported $($list.Target.ExportedAt))"
+$from = if ($source -eq 'Blueprint') { "Blueprint (saved $($list.Source.ExportedAt))" } else { "$source export run $($list.Source.Run) (exported $($list.Source.ExportedAt))" }
+"$from; $target export run $($list.Target.Run) (exported $($list.Target.ExportedAt))"
 Write-Host "##vso[task.setvariable variable=SOURCE_TENANT]$source"
 Write-Host "##vso[task.setvariable variable=TARGET_TENANT]$target"
 Write-Host "##vso[task.setvariable variable=SOURCE_RUN]$($list.Source.Run)"

@@ -27,7 +27,7 @@ param
     [string]$Require = 'PreProd,Dev',
 
     # Optional: also publish SOURCE_EXPORT_ID and TARGET_EXPORT_ID, the ids of the export pipelines of these two tenants (the approved apply).
-    [ValidateSet('', 'Dev', 'PreProd', 'Prod')]
+    [ValidateSet('', 'Dev', 'PreProd', 'Prod', 'Blueprint')]
     [string]$SourceTenant = '',
 
     [ValidateSet('', 'Dev', 'PreProd', 'Prod')]
@@ -75,5 +75,6 @@ $map = @(@(('Dev', $devId), ('PreProd', $preProdId), ('Prod', $prodId)) | Where-
 if ($preProdId) { "##vso[task.setvariable variable=EXPORT_PREPROD_ID]$preProdId" }
 if ($devId) { "##vso[task.setvariable variable=EXPORT_DEV_ID]$devId" }
 if ($prodId) { "##vso[task.setvariable variable=EXPORT_PROD_ID]$prodId" }
-$idOf = @{ Dev = $devId; PreProd = $preProdId; Prod = $prodId }
+# The Blueprint has no export pipeline: 0, so the next steps still get a number.
+$idOf = @{ Dev = $devId; PreProd = $preProdId; Prod = $prodId; Blueprint = '0' }
 foreach ($pair in @(@('SOURCE', $SourceTenant), @('TARGET', $TargetTenant))) { if ($pair[1]) { "##vso[task.setvariable variable=$($pair[0])_EXPORT_ID]$($idOf[$pair[1]])" } }

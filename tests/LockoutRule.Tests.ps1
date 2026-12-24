@@ -29,6 +29,11 @@ Describe 'Test-PEPolicyExclusionPresent' {
     It 'takes an excluded user on trust when users were not exported' {
         Test-Excluded @{ ExcludeUsers = @('bg@fabrikam.onmicrosoft.com') } @((New-Raw 'AADGroup' @{ DisplayName = 'G' })) | Should -BeTrue
     }
+    It 'does not take a user on trust when the export failed to read users' {
+        InModuleScope PolicyEngine {
+            Test-PEPolicyExclusionPresent -Policy ([pscustomobject]@{ Properties = @{ ExcludeUsers = @('bg@fabrikam.onmicrosoft.com') } }) -RawRecord @() -UsersUnread | Should -BeFalse
+        }
+    }
     It 'is true when nothing is excluded' {
         Test-Excluded @{ State = 'enabled'; ExcludeUsers = @() } @($Users) | Should -BeTrue
     }

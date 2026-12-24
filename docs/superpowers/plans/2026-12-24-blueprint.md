@@ -119,7 +119,7 @@
   - `an empty Blueprint gives every item as information and no percentage`.
   - JS: `Information items are not counted in Drift`; `selectAll skips Information items`.
 - [ ] **Step 2: Run** `... -Path tests\BlueprintCompare.Tests.ps1` and `node --test tests\driftreport\logic.test.mjs`. Expected: FAIL.
-- [ ] **Step 3: Implement.** The source state goes to `Invoke-PEExportComparison` with `-SourceTenantDomain 'blueprint.invalid'`. Information items are not approvable, reason `not in the Blueprint`. The page shows the compliance line in the overview.
+- [ ] **Step 3: Implement.** The source state goes to `Invoke-PEExportComparison` with `-SourceTenantDomain 'blueprint.invalid'`. Information items are not approvable, reason `not in the Blueprint`. The page shows the compliance line in the overview. Until Task 6 a Blueprint report is read-only (`-ReadOnlyReason 'Applying from the Blueprint is not built yet'`).
 - [ ] **Step 4: Run** both, then `... -Path tests\DriftReportData.Tests.ps1` and `tests\DriftReportHtml.Tests.ps1`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: drift of a tenant against the Blueprint, with areas and compliance`.
 
@@ -175,12 +175,12 @@
 - Test: `tests/ApprovedConfig.Tests.ps1`, `tests/ApprovedBuild.Tests.ps1`
 
 **Interfaces:**
-- Consumes: Tasks 2 and 3.
+- Consumes: Tasks 2 and 3. Removes Task 3's read-only reason from Blueprint reports.
 - Produces: `New-PEApprovedConfig -BlueprintPath <file> -TokenMap <map>` in place of `-SourceExportPath`; `Invoke-PEApprovedBuild.ps1` the same.
 - Produces: a list from a Blueprint report has `SourceTenant = 'blueprint'`, `Source = @{ Run = '0'; ExportedAt = Meta.ExportedAt; Fingerprint = Get-PEBlueprintFingerprint }`.
 
 - [ ] **Step 1: Write the failing tests**: `creates and updates with the Blueprint's values and the target's tokens`; `refuses a list whose Blueprint fingerprint no longer matches`; `removes an exclusive extra`; `removes the only item of a MustBeEmpty type`; `skips a Remove of an information item`; `skips an item with an unresolved token and says which`; `creates a group before the policy that uses it`.
-- [ ] **Step 2: Run** `... -Path tests\ApprovedConfig.Tests.ps1,` then the build tests (one `-Path` per run). Expected: FAIL.
+- [ ] **Step 2: Run** `... -Path tests\ApprovedConfig.Tests.ps1`, then `... -Path tests\ApprovedBuild.Tests.ps1` (one path per run). Expected: FAIL.
 - [ ] **Step 3: Implement.** `managedTypes` for Remove = exclusive types with Blueprint items, plus `MustBeEmpty`. All other guards (G1, G7 for the target, G8) stay.
 - [ ] **Step 4: Run** both. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: build approved configurations from the Blueprint`.

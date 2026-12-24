@@ -39,7 +39,7 @@ $path = Join-Path $ConfigPath "$Environment.psd1"
 if (-not (Test-Path -LiteralPath $path)) { throw "No config file at $path." }
 $data = Import-PowerShellDataFile -Path $path
 
-$unknown = @($data.Keys | Where-Object { -not $rules.Contains($_) })
+$unknown = @($data.Keys | Where-Object { -not $rules.Contains($_) -and $_ -ne 'Values' })
 if ($unknown) { throw "$Environment.psd1 has setting(s) that are not allowed: $($unknown -join ', '). Allowed: $($rules.Keys -join ', '). (Secrets never go in this file.)" }
 
 $problems = @()
@@ -54,6 +54,21 @@ foreach ($key in $rules.Keys)
 }
 if ($problems) { throw "Fix $path first:`n  $($problems -join "`n  ")" }
 
+# Values: the tenant's own values for the Blueprint's {{Name}} tokens (break-glass accounts and the like). Never a secret.
+$values = @{}
+if ($data.ContainsKey('Values'))
+{
+    if ($data.Values -isnot [System.Collections.IDictionary]) { throw "Fix $path first: Values must be a table of name = 'value'." }
+    foreach ($name in @($data.Values.Keys))
+    {
+        $value = $data.Values[$name]
+        if ([string]$name -cnotmatch '\A[A-Za-z][A-Za-z0-9]{0,39}\z' -or $name -in 'TenantDomain', 'OrganizationName') { throw "Fix $path first: '$name' is not a name Values may use." }
+        if ($value -isnot [string] -or $value -notmatch '\A[^\r\n]{1,200}\z') { throw "Fix $path first: Values.$name must be one line of text, 1 to 200 characters." }
+        $values[[string]$name] = $value
+    }
+}
+
 $result = @{}
-foreach ($key in $data.Keys) { $result[$key] = [string]$data[$key] }
+foreach ($key in $data.Keys) { if ($key -ne 'Values') { $result[$key] = [string]$data[$key] } }
+$result['Values'] = $values
 $result

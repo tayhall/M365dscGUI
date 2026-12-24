@@ -271,4 +271,25 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         $r = Get-FromBlueprint -Blueprint $policy, (New-Group 'Exempt') -Tenant (New-Group 'G') -Item (Approve Create AADConditionalAccessPolicy P), (Approve Create AADGroup Exempt)
         @($r.Configs.ResourceType) | Should -Be @('AADGroup', 'AADConditionalAccessPolicy')
     }
+
+    It 'creates a policy as report-only when nobody is excluded in the tenant, and says so' {
+        # The tenant's users were exported, and the excluded one is not among them.
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Group 'G'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @(Approve Create AADConditionalAccessPolicy P)
+        $r.Items[0].Outcome | Should -Be 'ToApply'
+        $r.Items[0].Reason | Should -Be 'created as report-only: nobody is excluded in this tenant yet'
+        $r.Configs[0].Text | Should -Match "State\s*=\s*'enabledForReportingButNotEnforced'"
+    }
+
+    It 'leaves a disabled policy disabled' {
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P' -State 'disabled') -Tenant (New-Group 'G') -Item @(Approve Create AADConditionalAccessPolicy P)
+        $r.Items[0].Reason | Should -BeNullOrEmpty
+        $r.Configs[0].Text | Should -Match "State\s*=\s*'disabled'"
+    }
+
+    It 'applies the lockout rule to an Update that keeps the tenant''s State' {
+        $item = @{ Action = 'Update'; ResourceType = 'AADConditionalAccessPolicy'; Key = 'P'; ExcludedProperties = @('State') }
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'nobody@fabrikam.onmicrosoft.com'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @($item)
+        $r.Configs[0].Text | Should -Match "State\s*=\s*'enabledForReportingButNotEnforced'"
+    }
 }
+

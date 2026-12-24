@@ -180,6 +180,37 @@ function New-PEApprovedConfig
         }
     }
 
+    # Lockout (LockoutRule.ps1): an enabled policy that would exclude nobody who is there goes in as report-only. Done before planning,
+    # to the source's record, because a plan cannot be changed afterwards.
+    $policies = @($toApply | Where-Object { $_.Action -ne 'Remove' -and $_.Row.ResourceType -eq 'AADConditionalAccessPolicy' })
+    if ($policies.Count)
+    {
+        $raw = @((New-PERawExport -Path (Resolve-Path -LiteralPath $TargetExportPath).ProviderPath -TenantId $TargetTenantDomain -AllowMissingLog -WarningAction SilentlyContinue).Records)
+        foreach ($entry in $policies)
+        {
+            $finding = $entry.Finding
+            # What would be written: the source's values, with the tenant's for the properties the approval excluded.
+            $effective = [ordered]@{}
+            $bag = Get-PEPropertyBag -Record $finding.BlueprintRecord
+            foreach ($name in $bag.get_Keys()) { $effective[$name] = $bag[$name] }
+            $kept = @(if ($entry.Action -eq 'Update') { $finding.ExcludedDifferences | Where-Object { $_ } | ForEach-Object { [string]$_.Property } })
+            if ($kept.Count)
+            {
+                $theirs = Get-PEPropertyBag -Record $finding.TargetRecord
+                foreach ($name in $kept) { $effective[$name] = $theirs[$name] }
+            }
+            if ([string]$effective['State'] -ne 'enabled' -or (Test-PEPolicyExclusionPresent -Policy ([pscustomobject]@{ Properties = $effective }) -RawRecord $raw)) { continue }
+            $records = @($finding.BlueprintRecord) + @($blueprint.Records | Where-Object { "$($_.ResourceType)|$($_.Key)" -eq "$($entry.Row.ResourceType)|$($entry.Row.Key)" })
+            foreach ($record in $records)
+            {
+                if ($record.Properties -is [System.Collections.IDictionary]) { $record.Properties['State'] = 'enabledForReportingButNotEnforced' }
+                else { $record.Properties | Add-Member -NotePropertyName State -NotePropertyValue 'enabledForReportingButNotEnforced' -Force }
+            }
+            if ($kept -contains 'State') { $finding.ExcludedDifferences = @($finding.ExcludedDifferences | Where-Object { $_.Property -ne 'State' }) }
+            $entry.Row.Reason = 'created as report-only: nobody is excluded in this tenant yet'
+        }
+    }
+
     # Plan what is still to be done, per action, in groups.
     $entryOf = [System.Collections.Generic.Dictionary[object, object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
     foreach ($entry in $toApply) { $entryOf[$entry.Finding] = $entry }

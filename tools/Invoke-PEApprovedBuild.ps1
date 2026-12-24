@@ -180,7 +180,7 @@ $totals = [ordered]@{
 'Approved items:'
 $lines | ForEach-Object { "  $_" }
 'Outcomes: ToApply {0}, NoActionRequired {1}, Skipped {2}, NotGenerated {3} (of {4} approved items)' -f $totals.ToApply, $totals.NoActionRequired, $totals.Skipped, $totals.NotGenerated, $totals.Items
-foreach ($row in @($built.Items | Where-Object { $_.Outcome -in 'Skipped', 'NotGenerated' })) { "  $($row.Outcome): $($row.Action) $($row.ResourceType) '$($row.Key)': $($row.Reason)" }
+foreach ($row in @($built.Items | Where-Object { $_.Outcome -in 'Skipped', 'NotGenerated' -or ($_.Outcome -eq 'ToApply' -and $_.Reason) })) { "  $($row.Outcome): $($row.Action) $($row.ResourceType) '$($row.Key)': $($row.Reason)" }
 
 if (-not $NoCompile -and $names.Count -gt 0)
 {

@@ -194,6 +194,16 @@ In a full check or Re-check every `SC*` type comes back NotChecked ("Connection 
 - Retry (2026-10-26): one run lost 11 of 18 SC types because a reconnect threw "A task was canceled" and Microsoft365DSC then skips the rest of the workload (`M365DSCConnectionFailures`, "failed earlier in this session"). A clean re-run exported all of them, so it was transient. The tool now exports the SC part once more from scratch when its `export.log` reports `Failed exports` above 0 (`Test-PEExportPartFailed`) and merges the second result, failed or not.
 - Deliberate gap: the Revert failure through the LCM (issue 7563) is not touched; it may be the same conflict and is untested.
 
+### Security and Compliance in ADO (2026-12-24)
+
+Every `SC*` type failed in the export pipelines (null reference on connect) while the same app and certificate read them on a laptop. The export
+ran inside the Azure PowerShell task's signed-in session; in a process of its own it reads (run 106, PreProd: 30 of 40 types, 604 items).
+`Invoke-PipelineExport.ps1` now always starts the export as a new process. Seen in that run:
+
+- 10 types fail with "term is not recognized" (compliance cases and searches, insider risk, audit, security filter): the Reader holds no role
+  group that exposes those cmdlets. Labels, label policies, DLP and retention read.
+- A Security and Compliance export took 40 minutes. A hosted job stops at 60, so it stays a workload of its own, outside Full.
+
 ## HTML drift report (2026-11-03)
 
 What it is: `drift-report.html`, built by the Compare pipeline (`tools\New-PEDriftReport.ps1`, called from `pipelines\scripts\Invoke-PipelineCompare.ps1`

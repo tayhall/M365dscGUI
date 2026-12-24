@@ -23,10 +23,25 @@ Describe 'Invoke-PipelineExport.ps1 workload picker' {
         Copy-Item (Join-Path $repoRoot 'src\PolicyEngine\Data\Workloads.psd1') -Destination (Join-Path $tree 'src\PolicyEngine\Data')
         Set-Content (Join-Path $scripts 'Connect-PipelineTenant.ps1') 'param($Environment, $Role) "CONNECT"'
         Set-Content (Join-Path $scripts 'Disconnect-PipelineTenant.ps1') 'param($Slug, $Role) "DISCONNECT"'
-        Set-Content (Join-Path $tree 'tools\Export-M365DscTenant.ps1') 'param($Role, $Tenant, $Workloads, $OutputPath) "EXPORT:$Workloads"'
+        Set-Content (Join-Path $tree 'tools\Export-M365DscTenant.ps1') 'param($Role, $Tenant, $Workloads, $OutputPath) "EXPORT:$Workloads"; "PROCESS:$PID"; if ($OutputPath -like ''*fail'') { exit 1 }'
         $script:exportScript = Join-Path $scripts 'Invoke-PipelineExport.ps1'
     }
     AfterEach { if ($null -eq $script:savedPicker) { Remove-Item Env:PE_WORKLOAD -ErrorAction SilentlyContinue } else { $env:PE_WORKLOAD = $script:savedPicker } }
+
+    # Security and Compliance cannot connect in the session the Azure PowerShell task signed in (every SC type failed there).
+    It 'runs the export in a process of its own' {
+        $env:PE_WORKLOAD = 'SC'
+        $out = @(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))
+        $out | Should -Contain 'EXPORT:SC'
+        $out | Should -Not -Contain "PROCESS:$PID"
+    }
+
+    It 'fails the step when the export fails, and still disconnects' {
+        $env:PE_WORKLOAD = 'AAD'
+        $seen = [System.Collections.Generic.List[string]]::new()
+        { & $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'fail') | ForEach-Object { $seen.Add([string]$_) } } | Should -Throw '*exit code 1*'
+        $seen | Should -Contain 'DISCONNECT'
+    }
 
     It 'exports the one workload the picker names' {
         $env:PE_WORKLOAD = 'AAD'

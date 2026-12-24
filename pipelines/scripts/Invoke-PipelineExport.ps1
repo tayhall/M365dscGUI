@@ -36,7 +36,10 @@ try
     & (Join-Path $PSScriptRoot 'Connect-PipelineTenant.ps1') -Environment $Environment -Role Reader
     # What the sign-in will use and whether it works, on screen. Its own process (the Graph module it loads must not affect the export), never stops the run.
     & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $PSScriptRoot 'Test-PipelineSignIn.ps1') -Environment $Environment -Role Reader | Out-Host
-    & (Join-Path $repoRoot 'tools\Export-M365DscTenant.ps1') -Role Reader -Tenant $slug -Workloads $Workloads -OutputPath $OutputPath
+    # A process of its own: Security and Compliance cannot connect in the session the Azure PowerShell task has signed in (every SC type
+    # failed with a null reference there, and read in a new process). One comma list, as the tool's -Workloads expects from -File.
+    & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $repoRoot 'tools\Export-M365DscTenant.ps1') -Role Reader -Tenant $slug -Workloads ($Workloads -join ',') -OutputPath $OutputPath
+    if ($LASTEXITCODE -ne 0) { throw "The export failed with exit code $LASTEXITCODE." }
 }
 finally
 {

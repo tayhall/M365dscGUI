@@ -59,7 +59,7 @@ Entra -ConfigurationData .\ConfigurationData.psd1
     # The Blueprint from a 'production' export, compared with a 'dev' export, as report data.
     function Compare-WithBlueprint
     {
-        param ([string[]]$Blueprint, [string[]]$Tenant, [string[]]$Include = @('*'), [string[]]$MustBeEmpty = @(), [hashtable]$Map = $script:Dev, [string]$FailedInLog = '')
+        param ([string[]]$Blueprint, [string[]]$Tenant, [string[]]$Include = @('*'), [string[]]$MustBeEmpty = @(), [hashtable]$Map = $script:Dev, [string]$FailedInLog = '', [string]$ReadInLog = '')
 
         $file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
         if ($Blueprint)
@@ -74,6 +74,11 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         {
             $text = "[1/1] Extracting [$FailedInLog] using {CertificateThumbprint}...`n    |---[1/1] x$([char]0x274C)`n    An error occurred while exporting resource {$($FailedInLog)}: Access denied.`n" +
                 "$([char]0x231B) Export took {1 seconds} for {0 instances}`nSuccessful exports: {0}`nFailed exports: {1}`n$([char]0x274C) Export completed with errors.`n"
+            Set-Content -LiteralPath (Join-Path $export 'export.log') -Value $text -Encoding utf8
+        }
+        if ($ReadInLog)
+        {
+            $text = "[1/1] Extracting [$ReadInLog] using {CertificateThumbprint}...$([char]0x2705)`n$([char]0x231B) Export took {1 seconds} for {0 instances}`nSuccessful exports: {1}`nFailed exports: {0}`n$([char]0x2705) Export completed successfully.`n"
             Set-Content -LiteralPath (Join-Path $export 'export.log') -Value $text -Encoding utf8
         }
         $comparison = Invoke-PEExportComparison -SourceState $loaded.State -TargetExportPath $export -TargetTenantDomain $Map['TenantDomain'] `
@@ -189,7 +194,14 @@ Describe 'Blueprint compliance never reads higher than what was checked' {
         $d.Compliance.NotAssessed | Should -Be 1
         $d.Compliance.Percent | Should -BeLessThan 100
         @($d.Items | Where-Object NotCompared | ForEach-Object ResourceType) | Should -Contain 'EXOTransportRule'
+    }
+
+    It 'trusts a must-be-empty type as empty only when the export log says it was read' {
         $d = Compare-WithBlueprint -Blueprint (New-Group 'G') -Tenant (New-Group 'G') -MustBeEmpty 'AADConditionalAccessPolicy'
+        $d.Compliance.NotAssessed | Should -Be 1
+        $d.Compliance.Percent | Should -BeLessThan 100
+        $d = Compare-WithBlueprint -Blueprint (New-Group 'G') -Tenant (New-Group 'G') -MustBeEmpty 'AADConditionalAccessPolicy' -ReadInLog 'AADConditionalAccessPolicy'
+        $d.Compliance.NotAssessed | Should -Be 0
         $d.Compliance.Percent | Should -Be 100
     }
 
@@ -207,6 +219,15 @@ Describe 'Blueprint compliance never reads higher than what was checked' {
         $d.Compliance.NotAssessed | Should -Be 1
         $d.Compliance.Matching | Should -Be 1
         $d.Compliance.Percent | Should -BeLessThan 100
+    }
+
+    It 'still shows an extra that is in the export of a type that did not finish' {
+        $mine = New-Policy 'P' -User 'emergency@fabrikam.onmicrosoft.com'
+        $d = Compare-WithBlueprint -Blueprint (New-Policy 'P') -Tenant $mine, (New-Policy 'Added') -FailedInLog 'AADConditionalAccessPolicy'
+        @(Get-Drift $d | ForEach-Object Key) | Should -Be @('Added')
+        $d.Compliance.Extras | Should -Be 1
+        $d.Compliance.NotAssessed | Should -Be 1
+        @($d.Items | Where-Object NotCompared | ForEach-Object CauseLabel) | Should -Not -Contain 'Empty (unconfirmed)'
     }
 
     It 'does not let a noise rule hide drift of an item the Blueprint lists' {

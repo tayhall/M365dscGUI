@@ -96,21 +96,18 @@ function Get-PEDriftReportData
         foreach ($type in $MustBeEmpty) { [void]$managedTypes.Add($type) }
     }
 
-    # Against a Blueprint, a type the target did not read says nothing: its findings are replaced by one 'not compared' entry. Not read =
-    # failed or incomplete in export.log, or a 'must be empty' type with nothing to show it was read.
+    # Against a Blueprint, what a type does not show proves nothing unless the target read it: such a type gets one 'not compared'
+    # entry and nothing of it is Missing. What the export does hold of it is still compared. Not read = failed or incomplete in
+    # export.log, or a 'must be empty' type with no record and no Ok line in the log.
     $unread = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     if ($BlueprintMode)
     {
         foreach ($entry in @($Comparison.TargetNotChecked | Where-Object { $null -ne $_ })) { $unread[[string]$entry.ResourceType] = "the export did not read it: $($entry.Reason)" }
-        $targetTypes = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Comparison.Check.State.Records | ForEach-Object { [string]$_.ResourceType }), [System.StringComparer]::OrdinalIgnoreCase)
-        $targetWorkloads = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Comparison.Check.State.Records | ForEach-Object { [string]$_.Workload }), [System.StringComparer]::OrdinalIgnoreCase)
+        $readTypes = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Comparison.TargetReadTypes | Where-Object { $_ }), [System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($record in @($Comparison.Check.State.Records)) { [void]$readTypes.Add([string]$record.ResourceType) }
         foreach ($type in $MustBeEmpty)
         {
-            if ($unread.ContainsKey($type) -or $targetTypes.Contains($type)) { continue }
-            if (-not $targetWorkloads.Contains([string](Get-PEWorkload -ResourceType $type)) -or $Comparison.TargetExportLog -eq 'missing')
-            {
-                $unread[$type] = 'marked must be empty, but nothing shows this export read it'
-            }
+            if (-not $unread.ContainsKey($type) -and -not $readTypes.Contains($type)) { $unread[$type] = 'marked must be empty, but nothing shows this export read it' }
         }
     }
 
@@ -135,7 +132,7 @@ function Get-PEDriftReportData
         $information = $false
         if ($BlueprintMode)
         {
-            if ($unread.ContainsKey([string]$finding.ResourceType)) { continue }
+            if ($kind -eq 'Missing' -and $unread.ContainsKey([string]$finding.ResourceType)) { continue }
             # Noise rules keep other people's objects out of the extras. An item the Blueprint lists was picked on purpose: its drift shows.
             if ($suppressed -and $inBlueprint.Contains("$($finding.ResourceType)|$key")) { $suppressed = $false }
             # An item the tenant has no token value for is listed once, below, as not compared.
@@ -186,9 +183,11 @@ function Get-PEDriftReportData
     }
     foreach ($type in $unread.get_Keys())
     {
+        $recordCount = 0
+        [void]$recordCountOfType.TryGetValue($type, [ref]$recordCount)
         $finding = [pscustomobject]@{ ResourceType = $type; Workload = (Get-PEWorkload -ResourceType $type); Differences = @(); BlueprintRecord = $null; TargetRecord = $null }
         $entries.Add([pscustomobject]@{ Finding = $finding; Kind = 'NotChecked'; Action = $null; Key = $null; Ask = $false; Approvable = $false
-                Reason = $unread[$type]; NotCompared = $true; Suppressed = $false; Cause = (Get-PEGapCause -Kind 'NotChecked' -Hint $unread[$type] -RecordCount 0); Information = $false; ItemOnly = $false })
+                Reason = $unread[$type]; NotCompared = $true; Suppressed = $false; Cause = (Get-PEGapCause -Kind 'NotChecked' -Hint $unread[$type] -RecordCount $recordCount); Information = $false; ItemOnly = $false })
     }
     foreach ($item in $Unresolved)
     {

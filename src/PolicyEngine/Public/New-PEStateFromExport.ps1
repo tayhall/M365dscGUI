@@ -76,6 +76,8 @@ function New-PEStateFromExport
         Source            = $Path
         ExportLog         = $(if ($hasLog) { 'present' } else { 'missing' })
         LogWarnings       = @($logWarnings)
+        # The types export.log shows as read to the end, with or without instances.
+        ReadTypes         = @($entries | Where-Object { $_.Status -eq 'Ok' } | ForEach-Object { [string]$_.ResourceType })
         ExportFingerprint = (Get-PEExportFingerprint -Path $Path)
     }
     New-PEState -Records $records -NotChecked @($notChecked) -Meta $meta

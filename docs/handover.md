@@ -317,26 +317,23 @@ gave a 135 item file that reads back, with the 19 earlier records unchanged. It 
 testing). Not yet done: a real Blueprint change saved from the page and merged by pull request.
 
 Applying: a Blueprint report makes an approved list (`SourceTenant` `blueprint`, run 0) that `Apply-Approved-<To>` builds from the file on the
-default branch. Where it is stricter than the design:
+default branch. The list's fingerprint covers the tenant's `Values` as well as the file, so a config change needs a new approval.
 
-- The list's fingerprint covers the tenant's `Values` as well as the file, so a config change needs a new approval.
-- An update that would leave an enforced Conditional Access policy with nobody excluded is skipped (the design said report-only, which would
-  switch enforcement off). A policy whose only exclusions are roles or guest types counts as excluding nobody.
-- If users or groups were not read completely and the lockout rule depends on them, the policy is skipped. If users were not exported at all,
-  an excluded user is taken on trust.
+Conditional Access is applied as the Blueprint has it: no lockout check, no report-only downgrade, no skipped update (user decision,
+2026-12-24, replacing the design's "Lockout" rule: a control in the Blueprint must not leave a gap). An empty exclusion group therefore
+means the policy applies to everyone. If the admins are locked out, the way back is the pipeline's app sign-in: disable the policy in the
+Blueprint and apply. Nothing checks that an inclusion group has members either.
 
 Exports write the tenant's own domain as `$OrganizationName`; `Values` are written in the config as normal addresses and matched in that
 form, and SharePoint and `mail.onmicrosoft.com` hosts become `{{TenantName}}`. The figure never reads 100 with a Graph shortfall or a missing
-export.log (the report says why), and a type with no records and no Ok line in the log counts as not read. A dynamic group's members are not in
-an export, so a policy that excludes only dynamic groups cannot be enforced from the Blueprint: exclude the break-glass account or a static
-group too.
+export.log (the report says why), and a type with no records and no Ok line in the log counts as not read.
 
 Known gaps (small, not fixed):
 
 - Intune's own `{{...}}` text (for example `{{DeviceName}}`) reads as a missing token, so such an item is not assessed.
 - A new DSC version pin refuses the file; there is no command that only bumps its version.
 - A custom authentication strength the export lacks is not warned about when saving (groups and named locations are).
-- The page matches what an item needs by exact case; an Update row's lockout reason also says "created as report-only".
+- The page matches what an item needs by exact case.
 
 Open:
 

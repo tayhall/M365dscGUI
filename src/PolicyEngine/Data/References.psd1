@@ -16,6 +16,13 @@
         AADConditionalAccessPolicy = @(
             @{ Property = 'IncludeGroups'; ParentType = 'AADGroup' }
             @{ Property = 'ExcludeGroups'; ParentType = 'AADGroup' }
+            @{ Property = 'IncludeLocations'; ParentType = 'AADNamedLocationPolicy' }
+            @{ Property = 'ExcludeLocations'; ParentType = 'AADNamedLocationPolicy' }
+            @{ Property = 'AuthenticationStrength'; ParentType = 'AADAuthenticationStrengthPolicy' }
+        )
+        # Every Intune policy names the groups it is assigned to (a type name ending in * stands for all types that start with it).
+        'Intune*' = @(
+            @{ Property = 'Assignments.groupDisplayName'; ParentType = 'AADGroup' }
         )
         AADEntitlementManagementAccessPackageCatalogResource = @(
             # DSC's export writes the catalog's GUID here (the other entitlement resources write names); ResolveGuid swaps it for the

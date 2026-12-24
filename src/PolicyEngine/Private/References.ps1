@@ -20,6 +20,17 @@ function Get-PEReferenceMap
     return $script:PEReferences
 }
 
+function Get-PEReferenceEntry
+{
+    # The reference entries of a type: its own, and those of every 'Name*' entry its name starts with.
+    [CmdletBinding()]
+    param ([Parameter(Mandatory)] [string]$ResourceType)
+
+    $map = Get-PEReferenceMap
+    if ($map.ContainsKey($ResourceType)) { $map[$ResourceType] }
+    foreach ($name in @($map.get_Keys() | Where-Object { $_.EndsWith('*') })) { if ($ResourceType -like $name) { $map[$name] } }
+}
+
 function Get-PEApplyDepth
 {
     # How many parents deep a type is (0 = refers to nothing). Parents are applied first; a cycle in the data stops at the
@@ -34,13 +45,13 @@ function Get-PEApplyDepth
         [string[]]$Seen = @()
     )
 
-    $map = Get-PEReferenceMap
-    if (-not $map.ContainsKey($ResourceType) -or $Seen -icontains $ResourceType)
+    $entries = @(Get-PEReferenceEntry -ResourceType $ResourceType)
+    if ($entries.Count -eq 0 -or $Seen -icontains $ResourceType)
     {
         return 0
     }
     $deepest = 0
-    foreach ($parent in @($map[$ResourceType] | ForEach-Object { [string]$_.ParentType } | Sort-Object -Unique))
+    foreach ($parent in @($entries | ForEach-Object { [string]$_.ParentType } | Sort-Object -Unique))
     {
         $deepest = [Math]::Max($deepest, 1 + (Get-PEApplyDepth -ResourceType $parent -Seen (@($Seen) + $ResourceType)))
     }

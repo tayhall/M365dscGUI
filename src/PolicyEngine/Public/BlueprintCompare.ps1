@@ -61,6 +61,29 @@ function Test-PEBlueprintExclusive
     $false
 }
 
+function Get-PEBlueprintEmptyType
+{
+    <#
+    .SYNOPSIS
+    The types with nothing to tick that can still be marked 'must be empty': security types the export read, and types the file marks.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param
+    (
+        [Parameter(Mandatory)] [object]$Blueprint,
+        [AllowNull()] [AllowEmptyCollection()] [string[]]$ReadType = @(),
+        [AllowNull()] [AllowEmptyCollection()] [object[]]$Candidate = @()
+    )
+
+    $listed = @($Candidate | ForEach-Object { [string]$_.ResourceType })
+    $types = @($ReadType | Where-Object { $_ -and (Test-PEBlueprintExclusive -ResourceType $_) }) + @($Blueprint.Meta.MustBeEmpty)
+    foreach ($type in @($types | Where-Object { $_ -and $_ -notin $listed } | Sort-Object -Unique))
+    {
+        [pscustomobject]@{ ResourceType = [string]$type; Workload = (Get-PEWorkload -ResourceType ([string]$type)) }
+    }
+}
+
 function Get-PEBlueprintCandidate
 {
     <#

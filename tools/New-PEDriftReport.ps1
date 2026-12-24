@@ -90,7 +90,11 @@ try
     {
         $loaded = Get-PEBlueprintState -Path $BlueprintPath -Map $ConfigValues
         $sourceArguments = @{ SourceState = $loaded.State; SourceTenantDomain = 'blueprint.invalid' }
-        $blueprintArguments = @{ BlueprintMode = $true; MustBeEmpty = @($loaded.State.Meta.MustBeEmpty); Unresolved = $loaded.Unresolved }
+        $integrity = Test-PEExportComplete -Path $TargetExportPath
+        $warnings = @()
+        if (-not $integrity.LogPresent) { $warnings += 'the export has no export.log, so what it failed to read cannot be told' }
+        if (@($integrity.Shortfalls).Count) { $warnings += "Graph returned fewer items than it reported ($(@($integrity.Shortfalls).Count) time(s)), so the export may not hold everything" }
+        $blueprintArguments = @{ Warning = $warnings; BlueprintMode = $true; MustBeEmpty = @($loaded.State.Meta.MustBeEmpty); Unresolved = $loaded.Unresolved }
         $SourceTenant = 'blueprint'
         $SourceLabel = 'Blueprint'
     }
@@ -120,7 +124,8 @@ try
                 }
             })
         $data | Add-Member -NotePropertyName BlueprintEdit -NotePropertyValue ([ordered]@{
-                Meta = [ordered]@{ ModuleVersion = $data.Meta.ModuleVersion; SourceTenant = $TargetLabel; MustBeEmpty = @($file.Meta.MustBeEmpty) }
+                Meta = [ordered]@{ ModuleVersion = $data.Meta.ModuleVersion; SourceTenant = $TargetLabel; MustBeEmpty = @($file.Meta.MustBeEmpty)
+                    EmptyTypes = @(Get-PEBlueprintEmptyType -Blueprint $file -ReadType @($targetState.Meta.ReadTypes) -Candidate $candidates) }
                 Candidates = $candidates
             })
     }
@@ -136,6 +141,7 @@ try
         @{ Compliance = $data.Compliance; Drift = $drift } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputPath 'compliance.json') -Encoding utf8
     }
     if ($data.Compliance) { "Blueprint: $($data.Compliance.Matching) of $($data.Compliance.BlueprintItems) item(s) match$(if ($null -ne $data.Compliance.Percent) { " ($($data.Compliance.Percent)%)" }), $($data.Compliance.Extras) extra(s) in security areas, $($data.Compliance.NotAssessed) not assessed" }
+    if ($data.Compliance) { foreach ($warning in $data.Compliance.Warnings) { "Blueprint: not the whole picture: $warning" } }
     "Drift report: $(@($data.Items | Where-Object { -not $_.Suppressed -and -not $_.NotCompared -and -not $_.Information }).Count) drift items, $approvable approvable; $($data.Totals.Suppressed) suppressed as expected differences; $($coverage.TypesNotCompared) of $($coverage.TypesSeen) types not compared ($report)"
 }
 finally

@@ -181,7 +181,7 @@
 
   function controls() {
     var workloads = []; var types = [];
-    data.Candidates.forEach(function (c) {
+    data.Candidates.concat(data.Meta.EmptyTypes || []).forEach(function (c) {
       if (workloads.indexOf(c.Workload) < 0) { workloads.push(c.Workload); }
       if ((!S.workload || c.Workload === S.workload) && types.indexOf(c.ResourceType) < 0) { types.push(c.ResourceType); }
     });
@@ -216,6 +216,14 @@
       if (!groups[c.ResourceType]) { groups[c.ResourceType] = []; order.push(c.ResourceType); }
       groups[c.ResourceType].push(c);
     });
+    // Types with nothing to tick, so they can still be marked "must be empty".
+    if (!S.text && !S.show) {
+      (data.Meta.EmptyTypes || []).forEach(function (t) {
+        if ((S.workload && t.Workload !== S.workload) || (S.type && t.ResourceType !== S.type) || groups[t.ResourceType]) { return; }
+        groups[t.ResourceType] = [];
+        order.push(t.ResourceType);
+      });
+    }
     var tree = h('div', { 'class': 'tree' }, order.sort().map(function (type) { return typeSection(type, groups[type]); }));
     root.appendChild(tree);
     if (order.length === 0) { tree.appendChild(h('p', { 'class': 'empty', text: 'Nothing matches the filters.' })); }

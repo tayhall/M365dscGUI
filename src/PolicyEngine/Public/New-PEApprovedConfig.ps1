@@ -79,12 +79,14 @@ function New-PEApprovedConfig
     # What the Blueprint lists: a noise rule never hides drift of such an item (the drift report does the same).
     $listed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     if ($useBlueprint) { foreach ($record in @($blueprint.Records)) { [void]$listed.Add("$($record.ResourceType)|$($record.Key)") } }
+    # State is set too: the engine only plans an open finding.
+    foreach ($finding in @($comparison.Findings | Where-Object { $_.State -eq 'Suppressed' -and $listed.Contains("$($_.ResourceType)|$($_.Key)") })) { $finding.State = 'Open' }
 
     # What Dev is like now: open findings by (type, key), the keys Dev has, the types the comparison did not look at.
     $comparer = [System.StringComparer]::OrdinalIgnoreCase
     $findingsByKey = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new($comparer)
     $notCompared = [System.Collections.Generic.Dictionary[string, string]]::new($comparer)
-    foreach ($finding in @($comparison.Findings | Where-Object { $_.State -eq 'Open' -or ($_.State -eq 'Suppressed' -and $listed.Contains("$($_.ResourceType)|$($_.Key)")) }))
+    foreach ($finding in @($comparison.Findings | Where-Object { $_.State -eq 'Open' }))
     {
         if ([string]::IsNullOrEmpty([string]$finding.Key))
         {
@@ -112,6 +114,8 @@ function New-PEApprovedConfig
         foreach ($type in @($managedTypes)) { if (-not (Test-PEBlueprintExclusive -ResourceType $type)) { [void]$managedTypes.Remove($type) } }
         foreach ($type in @($loaded.State.Meta.MustBeEmpty)) { [void]$managedTypes.Add([string]$type) }
         foreach ($entry in @($comparison.TargetNotChecked | Where-Object { $null -ne $_ })) { $unread[[string]$entry.ResourceType] = "the export did not read it: $($entry.Reason)" }
+        $readTypes = @($comparison.TargetReadTypes) + @($state.Records | ForEach-Object { [string]$_.ResourceType })
+        foreach ($record in @($blueprint.Records)) { if ($record.ResourceType -notin $readTypes -and -not $unread.ContainsKey([string]$record.ResourceType)) { $unread[[string]$record.ResourceType] = 'nothing shows this export read it' } }
     }
 
     $rows = [System.Collections.Generic.List[object]]::new()
@@ -209,9 +213,11 @@ function New-PEApprovedConfig
             if ([string]$effective['State'] -ne 'enabled' -or (Test-PEPolicyExclusionPresent -Policy ([pscustomobject]@{ Properties = $effective }) -RawRecord $raw -UsersUnread:($partly -contains 'AADUser'))) { continue }
             $unreadable = @(@{ Property = 'ExcludeGroups'; Type = 'AADGroup' }, @{ Property = 'ExcludeUsers'; Type = 'AADUser' } | Where-Object { @($effective[$_.Property] | Where-Object { $_ }).Count -and $partly -contains $_.Type } | ForEach-Object { $_.Type })
             $why = ''
+            $dynamic = @($raw | Where-Object { $_.ResourceType -eq 'AADGroup' -and $_.Properties['DisplayName'] -in @($effective['ExcludeGroups']) -and $_.Properties['MembershipRuleProcessingState'] -eq 'On' }).Count
+            $note = if ($dynamic) { ' (who is in a dynamic group cannot be told from the export)' } else { '' }
             if ($unreadable.Count) { $why = "whether anybody is excluded cannot be told: $($unreadable -join ', ') was not read completely by the export; export the tenant again" }
             # Writing it as report-only would switch off a policy that is in force: left as it is instead.
-            elseif ($entry.Action -eq 'Update' -and [string](Get-PEPropertyBag -Record $finding.TargetRecord)['State'] -eq 'enabled') { $why = 'it is enforced now, and the update would enforce it with nobody excluded in this tenant; add an excluded user or group member and approve again' }
+            elseif ($entry.Action -eq 'Update' -and [string](Get-PEPropertyBag -Record $finding.TargetRecord)['State'] -eq 'enabled') { $why = "it is enforced now, and the update would enforce it with nobody excluded in this tenant; add an excluded user or group member and approve again$note" }
             if ($why)
             {
                 $entry.Row.Outcome = 'Skipped'
@@ -225,7 +231,7 @@ function New-PEApprovedConfig
                 if ($record.Properties -is [System.Collections.IDictionary]) { $record.Properties['State'] = 'enabledForReportingButNotEnforced' }
                 else { $record.Properties | Add-Member -NotePropertyName State -NotePropertyValue 'enabledForReportingButNotEnforced' -Force }
             }
-            $entry.Row.Reason = 'created as report-only: nobody is excluded in this tenant yet'
+            $entry.Row.Reason = "created as report-only: nobody is excluded in this tenant yet$note"
         }
     }
 

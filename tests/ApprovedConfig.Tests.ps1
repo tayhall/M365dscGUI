@@ -201,7 +201,7 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         $folder
     }
 
-    function New-Policy ([string]$Name, [string]$State = 'enabled', [string]$User = 'bg@contoso.onmicrosoft.com')
+    function New-Policy ([string]$Name, [string]$State = 'enabled', [string]$User = 'bg@$OrganizationName')
     {
         New-Block 'AADConditionalAccessPolicy' $Name "State = `"$State`"; ExcludeUsers = @(`"$User`");"
     }
@@ -222,27 +222,29 @@ Entra -ConfigurationData .\ConfigurationData.psd1
             -Target @{ Run = '2'; ExportedAt = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); Fingerprint = (Get-PEExportFingerprint -Path $TargetExport) }
     }
     function Approve ($Action, $Type, $Key) { @{ Action = $Action; ResourceType = $Type; Key = $Key; ExcludedProperties = @() } }
-    function Get-FromBlueprint ([string[]]$Blueprint, [string[]]$Tenant, [object[]]$Item, [string[]]$MustBeEmpty = @(), [hashtable]$Map = $script:Dev)
+    function Get-FromBlueprint ([string[]]$Blueprint, [string[]]$Tenant, [object[]]$Item, [string[]]$MustBeEmpty = @(), [hashtable]$Map = $script:Dev, [string[]]$ReadInLog = @())
     {
         $file = New-BlueprintFile -Block $Blueprint -MustBeEmpty $MustBeEmpty
         $export = New-Export -Block $Tenant
+        # A type the export looked at and found nothing of has an Ok line in its log.
+        foreach ($type in $ReadInLog) { Add-Content -LiteralPath (Join-Path $export 'export.log') -Encoding utf8 -Value "[1/1] Extracting [$type] using {CertificateThumbprint}...$([char]0x2705)`n$([char]0x231B) Export took {1 seconds} for {0 instances}`nSuccessful exports: {1}`nFailed exports: {0}`n$([char]0x2705) Export completed successfully." }
         New-PEApprovedConfig -List (New-BlueprintList $file $Item $export) -BlueprintPath $file -TokenMap $Map -TargetExportPath $export `
             -TargetTenantDomain 'fabrikam.onmicrosoft.com' -DataRoot (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) -CompleteWorkload 'AAD' -WarningAction SilentlyContinue
     }
     }
 
     It 'creates and updates with the Blueprint''s values and the target''s tokens' {
-        $r = Get-FromBlueprint -Blueprint (New-Policy 'P'), (New-Group 'G') -Tenant (New-Policy 'P' -State 'disabled' -User 'emergency@fabrikam.onmicrosoft.com') `
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P'), (New-Group 'G') -Tenant (New-Policy 'P' -State 'disabled' -User 'emergency@$OrganizationName') `
             -Item (Approve Create AADGroup G), (Approve Update AADConditionalAccessPolicy P)
         @($r.Items.Outcome) | Should -Be @('ToApply', 'ToApply') -Because ($r.Items.Reason -join '; ')
         $text = @($r.Configs.Text) -join "`n"
-        $text | Should -Match 'emergency@fabrikam\.onmicrosoft\.com'
+        $text | Should -Match "\(-join @\('emergency@', \`$OrganizationName\)\)"
         $text | Should -Not -Match 'contoso|\{\{'
         $text | Should -Match "State\s*=\s*'enabled'"
     }
 
     It 'removes an exclusive extra' {
-        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'emergency@fabrikam.onmicrosoft.com'), (New-Policy 'Q') -Item (Approve Remove AADConditionalAccessPolicy Q)
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'emergency@$OrganizationName'), (New-Policy 'Q') -Item (Approve Remove AADConditionalAccessPolicy Q)
         $r.Items[0].Outcome | Should -Be 'ToApply'
         $r.Configs[0].Phase | Should -Be 'Removals'
     }
@@ -268,40 +270,40 @@ Entra -ConfigurationData .\ConfigurationData.psd1
 
     It 'creates a group before the policy that uses it' {
         $policy = New-Block 'AADConditionalAccessPolicy' 'P' 'State = "enabled"; ExcludeGroups = @("Exempt");'
-        $r = Get-FromBlueprint -Blueprint $policy, (New-Group 'Exempt') -Tenant (New-Group 'G') -Item (Approve Create AADConditionalAccessPolicy P), (Approve Create AADGroup Exempt)
+        $r = Get-FromBlueprint -ReadInLog AADConditionalAccessPolicy -Blueprint $policy, (New-Group 'Exempt') -Tenant (New-Group 'G') -Item (Approve Create AADConditionalAccessPolicy P), (Approve Create AADGroup Exempt)
         @($r.Configs.ResourceType) | Should -Be @('AADGroup', 'AADConditionalAccessPolicy')
     }
 
     It 'creates a policy as report-only when nobody is excluded in the tenant, and says so' {
         # The tenant's users were exported, and the excluded one is not among them.
-        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Group 'G'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @(Approve Create AADConditionalAccessPolicy P)
+        $r = Get-FromBlueprint -ReadInLog AADConditionalAccessPolicy -Blueprint (New-Policy 'P') -Tenant (New-Group 'G'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@$OrganizationName";') -Item @(Approve Create AADConditionalAccessPolicy P)
         $r.Items[0].Outcome | Should -Be 'ToApply'
         $r.Items[0].Reason | Should -Be 'created as report-only: nobody is excluded in this tenant yet'
         $r.Configs[0].Text | Should -Match "State\s*=\s*'enabledForReportingButNotEnforced'"
     }
 
     It 'leaves a disabled policy disabled' {
-        $r = Get-FromBlueprint -Blueprint (New-Policy 'P' -State 'disabled') -Tenant (New-Group 'G') -Item @(Approve Create AADConditionalAccessPolicy P)
+        $r = Get-FromBlueprint -ReadInLog AADConditionalAccessPolicy -Blueprint (New-Policy 'P' -State 'disabled') -Tenant (New-Group 'G') -Item @(Approve Create AADConditionalAccessPolicy P)
         $r.Items[0].Reason | Should -BeNullOrEmpty
         $r.Configs[0].Text | Should -Match "State\s*=\s*'disabled'"
     }
 
     It 'keeps a disabled policy disabled when the Update keeps the tenant''s State' {
         $item = @{ Action = 'Update'; ResourceType = 'AADConditionalAccessPolicy'; Key = 'P'; ExcludedProperties = @('State') }
-        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -State 'disabled' -User 'nobody@fabrikam.onmicrosoft.com'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @($item)
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -State 'disabled' -User 'nobody@$OrganizationName'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@$OrganizationName";') -Item @($item)
         $r.Items[0].Outcome | Should -Be 'ToApply'
         $r.Configs[0].Text | Should -Match "State\s*=\s*'disabled'"
     }
 
     It 'does not switch off a policy that is enforced now: the Update is skipped' {
-        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'nobody@fabrikam.onmicrosoft.com'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @(Approve Update AADConditionalAccessPolicy P)
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'nobody@$OrganizationName'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@$OrganizationName";') -Item @(Approve Update AADConditionalAccessPolicy P)
         $r.Items[0].Outcome | Should -Be 'Skipped'
         $r.Items[0].Reason | Should -BeLike '*enforced now*'
         @($r.Configs).Count | Should -Be 0
     }
 
     It 'updates a policy that is not enforced now as report-only' {
-        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -State 'disabled' -User 'nobody@fabrikam.onmicrosoft.com'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @(Approve Update AADConditionalAccessPolicy P)
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -State 'disabled' -User 'nobody@$OrganizationName'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@$OrganizationName";') -Item @(Approve Update AADConditionalAccessPolicy P)
         $r.Items[0].Outcome | Should -Be 'ToApply'
         $r.Configs[0].Text | Should -Match "State\s*=\s*'enabledForReportingButNotEnforced'"
     }
@@ -337,5 +339,23 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         $r.Items[0].Outcome | Should -Be 'Skipped'
         $r.Items[0].Reason | Should -BeLike '*AADUser*export*'
     }
-}
 
+    It 'says that a dynamic excluded group cannot be checked' {
+        $policy = New-Block 'AADConditionalAccessPolicy' 'P' 'State = "enabled"; ExcludeGroups = @("Dyn");'
+        $dynamic = New-Block 'AADGroup' 'Dyn' 'MailNickname = "Dyn"; SecurityEnabled = $True; MailEnabled = $False; MembershipRuleProcessingState = "On";'
+        $r = Get-FromBlueprint -Blueprint $policy, $dynamic -Tenant $dynamic, (New-Policy 'Z') -Item @(Approve Create AADConditionalAccessPolicy P)
+        $r.Items[0].Reason | Should -BeLike '*dynamic*'
+    }
+
+    It 'applies drift of a listed item that a noise rule matches' {
+        $name = 'Group for Answers in Viva Engage 1'
+        $r = Get-FromBlueprint -Blueprint (New-Group $name) -Tenant (New-Block 'AADGroup' $name 'MailNickname = "other"; SecurityEnabled = $True; MailEnabled = $False;') -Item @(Approve Update AADGroup $name)
+        $r.Items[0].Outcome | Should -Be 'ToApply' -Because $r.Items[0].Reason
+    }
+
+    It 'does not create an item of a type the export never looked at' {
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P'), (New-Group 'G') -Tenant (New-Group 'G') -Item @(Approve Create AADConditionalAccessPolicy P)
+        $r.Items[0].Outcome | Should -Be 'Skipped'
+        $r.Items[0].Reason | Should -BeLike '*not compared*'
+    }
+}

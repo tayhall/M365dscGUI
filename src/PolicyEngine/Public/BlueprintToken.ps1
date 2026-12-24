@@ -1,5 +1,15 @@
 # Values that differ by design between tenants are written in the Blueprint as {{Name}} tokens. A tenant's values come from its
-# pipelines\config\<Tenant>.psd1: TenantDomain, OrganizationName and the Values table.
+# pipelines\config\<Tenant>.psd1: TenantDomain, OrganizationName and the Values table. TenantName (the label of the onmicrosoft.com
+# domain, as in SharePoint host names) is worked out from them. A DSC export writes the tenant's own organisation domain as the literal
+# text $OrganizationName; values from the config are matched against, and filled in, in that form.
+
+function Get-PEOrganizationDomain
+{
+    param ([System.Collections.IDictionary]$Map)
+    $name = [string]$Map['OrganizationName']
+    if (-not $name -or $name -match 'CHANGE-ME') { $name = [string]$Map['TenantDomain'] }
+    $name
+}
 
 function Get-PETokenMap
 {
@@ -10,6 +20,8 @@ function Get-PETokenMap
 
     $map = [ordered]@{}
     foreach ($name in 'TenantDomain', 'OrganizationName') { if ($Config[$name]) { $map[$name] = [string]$Config[$name] } }
+    $domain = Get-PEOrganizationDomain -Map $map
+    if ($domain -match '\A([A-Za-z0-9-]+)\.onmicrosoft\.com\z') { $map['TenantName'] = $Matches[1] }
     if ($Config['Values']) { foreach ($name in @($Config['Values'].get_Keys() | Sort-Object)) { $map[[string]$name] = [string]$Config['Values'][$name] } }
     $map
 }
@@ -70,16 +82,27 @@ function ConvertTo-PEToken
         [Parameter(Mandatory)] [System.Collections.IDictionary]$Map
     )
 
+    $organization = Get-PEOrganizationDomain -Map $Map
     $text = {
         param ([string]$value)
         # The Values entries first: a whole address wins over the domain inside it.
-        foreach ($name in @($Map.get_Keys() | Where-Object { $_ -notin 'TenantDomain', 'OrganizationName' }) + 'TenantDomain', 'OrganizationName')
+        $written = $value.Replace('$OrganizationName', $organization)
+        foreach ($name in @($Map.get_Keys() | Where-Object { $_ -notin 'TenantDomain', 'OrganizationName', 'TenantName' }))
+        {
+            if ($Map[$name] -and $written -ieq ([string]$Map[$name]).Replace('$OrganizationName', $organization)) { return "{{$name}}" }
+        }
+        foreach ($name in 'TenantDomain', 'OrganizationName')
         {
             if ($Map[$name] -and $value -ieq $Map[$name]) { return "{{$name}}" }
         }
         foreach ($name in 'TenantDomain', 'OrganizationName')
         {
             if ($Map[$name]) { $value = [regex]::Replace($value, '(?i)(?<![A-Za-z0-9-])' + [regex]::Escape($Map[$name]) + '(?![A-Za-z0-9-])', "{{$name}}") }
+        }
+        if ($Map['TenantName'])
+        {
+            $hosts = '(?i)(?<![A-Za-z0-9-])' + [regex]::Escape($Map['TenantName']) + '(?=(?:-my|-admin|-\*)?\.sharepoint\.com(?![A-Za-z0-9-])|\.mail\.onmicrosoft\.com(?![A-Za-z0-9-]))'
+            $value = [regex]::Replace($value, $hosts, '{{TenantName}}')
         }
         $value
     }
@@ -98,12 +121,22 @@ function Expand-PEToken
     )
 
     $unresolved = [System.Collections.Generic.List[string]]::new()
+    $organization = Get-PEOrganizationDomain -Map $Map
     $text = {
         param ([string]$value)
         [regex]::Replace($value, '\{\{([A-Za-z][A-Za-z0-9]{0,39})\}\}', {
                 param ($m)
                 $name = $m.Groups[1].Value
-                if ($Map[$name]) { return [string]$Map[$name] }
+                if ($Map[$name])
+                {
+                    $filled = [string]$Map[$name]
+                    # A value from the config, written the way the tenant's own export writes it.
+                    if ($organization -and $name -notin 'TenantDomain', 'OrganizationName', 'TenantName')
+                    {
+                        $filled = [regex]::Replace($filled, '(?i)(?<![A-Za-z0-9.-])' + [regex]::Escape($organization) + '(?![A-Za-z0-9-]|\.[A-Za-z0-9])|(?<=@)' + [regex]::Escape($organization) + '\z', '$$OrganizationName')
+                    }
+                    return $filled
+                }
                 if (-not $unresolved.Contains($name)) { $unresolved.Add($name) }
                 $m.Value
             })

@@ -69,7 +69,9 @@ function Get-PEDriftReportData
         # result carries Compliance. -MustBeEmpty and -Unresolved are the Blueprint's Meta.MustBeEmpty and the items left out of it.
         [switch]$BlueprintMode,
         [string[]]$MustBeEmpty = @(),
-        [AllowNull()] [AllowEmptyCollection()] [object[]]$Unresolved = @()
+        [AllowNull()] [AllowEmptyCollection()] [object[]]$Unresolved = @(),
+        # Why the target export cannot be taken as the whole tenant (no export.log, Graph returned too little): never 100 then.
+        [AllowNull()] [AllowEmptyCollection()] [string[]]$Warning = @()
     )
 
     $actionFor = @{ Missing = 'Create'; Changed = 'Update'; TargetOnly = 'Remove' }
@@ -109,6 +111,11 @@ function Get-PEDriftReportData
         {
             if (-not $unread.ContainsKey($type) -and -not $readTypes.Contains($type)) { $unread[$type] = 'marked must be empty, but nothing shows this export read it' }
         }
+        foreach ($record in @($blueprint.Records))
+        {
+            $type = [string]$record.ResourceType
+            if (-not $unread.ContainsKey($type) -and -not $readTypes.Contains($type)) { $unread[$type] = 'nothing shows this export read it' }
+        }
     }
 
     $unnamed = Get-PEBlueprintUnnamedType -Unresolved $Unresolved
@@ -136,7 +143,8 @@ function Get-PEDriftReportData
         {
             if ($kind -eq 'Missing' -and $unread.ContainsKey([string]$finding.ResourceType)) { continue }
             # Noise rules keep other people's objects out of the extras. An item the Blueprint lists was picked on purpose: its drift shows.
-            if ($suppressed -and $inBlueprint.Contains("$($finding.ResourceType)|$key")) { $suppressed = $false }
+            # State is set too: the engine only plans an open finding.
+            if ($suppressed -and $inBlueprint.Contains("$($finding.ResourceType)|$key")) { $suppressed = $false; $finding.State = 'Open' }
             # An item the tenant has no token value for is listed once, below, as not compared.
             if ($unresolvedIds.Contains("$($finding.ResourceType)|$key")) { continue }
             if (-not $suppressed -and $kind -in 'TargetOnly', 'Ambiguous' -and -not $inBlueprint.Contains("$($finding.ResourceType)|$key"))
@@ -341,9 +349,9 @@ function Get-PEDriftReportData
         if ($total -gt 0)
         {
             $percent = [int][math]::Floor(100 * $matching / $total)
-            if ($percent -ge 100 -and ($drift.Count -gt 0 -or $notAssessed -gt 0)) { $percent = 99 }
+            if ($percent -ge 100 -and ($drift.Count -gt 0 -or $notAssessed -gt 0 -or @($Warning | Where-Object { $_ }).Count)) { $percent = 99 }
         }
-        $compliance = [pscustomobject][ordered]@{ Matching = $matching; BlueprintItems = $total; Extras = $extras; NotAssessed = $notAssessed; Percent = $percent }
+        $compliance = [pscustomobject][ordered]@{ Matching = $matching; BlueprintItems = $total; Extras = $extras; NotAssessed = $notAssessed; Percent = $percent; Warnings = @($Warning | Where-Object { $_ }) }
     }
     $approvableItems = @($items | Where-Object Approvable)
     # Total counts resources: the identical ones plus one per drift item (an Ambiguous finding is one item for all the records behind it).

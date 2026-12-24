@@ -37,7 +37,8 @@ Describe 'Blueprint tokens' {
     It 'expands for another tenant' {
         $record = New-Record @{ ExcludeUsers = @('bg1@contoso.onmicrosoft.com'); Url = 'https://contoso.onmicrosoft.com' }
         $out = Expand-PEToken -Record (ConvertTo-PEToken -Record $record -Map $Contoso) -Map $Fabrikam
-        $out.Record.Properties.ExcludeUsers | Should -Be @('emergency@fabrikam.onmicrosoft.com')
+        # A Values entry comes out as the target's own export writes it.
+        $out.Record.Properties.ExcludeUsers | Should -Be @('emergency@$OrganizationName')
         $out.Record.Properties.Url | Should -Be 'https://fabrikam.onmicrosoft.com'
         @($out.Unresolved).Count | Should -Be 0
     }

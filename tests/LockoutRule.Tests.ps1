@@ -34,6 +34,11 @@ Describe 'Test-PEPolicyExclusionPresent' {
             Test-PEPolicyExclusionPresent -Policy ([pscustomobject]@{ Properties = @{ ExcludeUsers = @('bg@fabrikam.onmicrosoft.com') } }) -RawRecord @() -UsersUnread | Should -BeFalse
         }
     }
+    It 'counts a nested group that has a member, and not an empty one' {
+        $outer = New-Raw 'AADGroup' @{ DisplayName = 'Outer'; GroupAsMembers = @('Inner') }
+        Test-Excluded @{ ExcludeGroups = @('Outer') } @($outer, (New-Raw 'AADGroup' @{ DisplayName = 'Inner'; Members = @('a@$OrganizationName') })) | Should -BeTrue
+        Test-Excluded @{ ExcludeGroups = @('Outer') } @($outer, (New-Raw 'AADGroup' @{ DisplayName = 'Inner' })) | Should -BeFalse
+    }
     It 'is true when nothing is excluded' {
         Test-Excluded @{ State = 'enabled'; ExcludeUsers = @() } @($Users) | Should -BeTrue
     }

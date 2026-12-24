@@ -50,7 +50,7 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         $folder
     }
 
-    function New-Policy ([string]$Name, [string]$State = 'enabled', [string]$User = 'bg@contoso.onmicrosoft.com')
+    function New-Policy ([string]$Name, [string]$State = 'enabled', [string]$User = 'bg@$OrganizationName')
     {
         New-Block 'AADConditionalAccessPolicy' $Name "State = `"$State`"; ExcludeUsers = @(`"$User`");"
     }
@@ -92,7 +92,7 @@ Entra -ConfigurationData .\ConfigurationData.psd1
 
 Describe 'Compare a tenant with the Blueprint' {
     It 'reads 100 for a matching tenant, with the tenant values filled in' {
-        $d = Compare-WithBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'emergency@fabrikam.onmicrosoft.com')
+        $d = Compare-WithBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'emergency@$OrganizationName')
         @(Get-Drift $d).Count | Should -Be 0
         $d.Compliance.BlueprintItems | Should -Be 1
         $d.Compliance.Matching | Should -Be 1
@@ -100,15 +100,15 @@ Describe 'Compare a tenant with the Blueprint' {
     }
 
     It 'counts a changed item and a missing one as drift' {
-        $d = Compare-WithBlueprint -Blueprint (New-Policy 'P'), (New-Group 'G') -Tenant (New-Policy 'P' -State 'disabled' -User 'emergency@fabrikam.onmicrosoft.com')
+        $d = Compare-WithBlueprint -Blueprint (New-Policy 'P'), (New-Group 'G') -Tenant (New-Policy 'P' -State 'disabled' -User 'emergency@$OrganizationName')
         @(Get-Drift $d | ForEach-Object Kind | Sort-Object) | Should -Be @('Changed', 'Missing')
         $d.Compliance.Matching | Should -Be 0
         $d.Compliance.Percent | Should -Be 0
     }
 
     It 'counts an extra policy as drift and an extra group as information' {
-        $mine = New-Policy 'P' -User 'emergency@fabrikam.onmicrosoft.com'
-        $d = Compare-WithBlueprint -Blueprint (New-Policy 'P'), (New-Group 'G') -Tenant $mine, (New-Group 'G'), (New-Policy 'Added' -User 'x@fabrikam.onmicrosoft.com'), (New-Group 'Mine')
+        $mine = New-Policy 'P' -User 'emergency@$OrganizationName'
+        $d = Compare-WithBlueprint -Blueprint (New-Policy 'P'), (New-Group 'G') -Tenant $mine, (New-Group 'G'), (New-Policy 'Added' -User 'x@$OrganizationName'), (New-Group 'Mine')
         @(Get-Drift $d | ForEach-Object Key) | Should -Be @('Added')
         @($d.Items | Where-Object Information | ForEach-Object Key) | Should -Be @('Mine')
         $d.Compliance.Matching | Should -Be 2
@@ -152,7 +152,7 @@ Describe 'Compare a tenant with the Blueprint' {
     }
 
     It 'counts a name used twice as not assessed' {
-        $mine = New-Policy 'P' -User 'emergency@fabrikam.onmicrosoft.com'
+        $mine = New-Policy 'P' -User 'emergency@$OrganizationName'
         $d = Compare-WithBlueprint -Blueprint (New-Policy 'P') -Tenant $mine, (New-Policy 'P' -State 'disabled')
         $d.Compliance.NotAssessed | Should -Be 1
         $d.Compliance.Matching | Should -Be 0
@@ -183,7 +183,7 @@ Describe 'Blueprint compliance never reads higher than what was checked' {
     }
 
     It 'does not read 100 while a policy without a name is in the tenant' {
-        $mine = New-Policy 'P' -User 'emergency@fabrikam.onmicrosoft.com'
+        $mine = New-Policy 'P' -User 'emergency@$OrganizationName'
         $d = Compare-WithBlueprint -Blueprint (New-Policy 'P') -Tenant $mine, (New-Policy '')
         $d.Compliance.NotAssessed | Should -Be 1
         $d.Compliance.Percent | Should -BeLessThan 100
@@ -222,7 +222,7 @@ Describe 'Blueprint compliance never reads higher than what was checked' {
     }
 
     It 'still shows an extra that is in the export of a type that did not finish' {
-        $mine = New-Policy 'P' -User 'emergency@fabrikam.onmicrosoft.com'
+        $mine = New-Policy 'P' -User 'emergency@$OrganizationName'
         $d = Compare-WithBlueprint -Blueprint (New-Policy 'P') -Tenant $mine, (New-Policy 'Added') -FailedInLog 'AADConditionalAccessPolicy'
         @(Get-Drift $d | ForEach-Object Key) | Should -Be @('Added')
         $d.Compliance.Extras | Should -Be 1
@@ -232,7 +232,7 @@ Describe 'Blueprint compliance never reads higher than what was checked' {
 
     It 'does not let a noise rule hide drift of an item the Blueprint lists' {
         $tooling = New-Block 'AADApplication' 'M365DSC-Policy-Reader'
-        $d = Compare-WithBlueprint -Blueprint $tooling, (New-Group 'G') -Tenant (New-Group 'G')
+        $d = Compare-WithBlueprint -Blueprint $tooling, (New-Group 'G') -Tenant (New-Group 'G') -ReadInLog 'AADApplication'
         @(Get-Drift $d | ForEach-Object Key) | Should -Be @('M365DSC-Policy-Reader')
         $d.Compliance.Matching | Should -Be 1
         $d.Compliance.Percent | Should -Be 50
@@ -253,7 +253,7 @@ Describe 'Get-PEBlueprintCandidate' {
     }
 
     It 'holds tokens, not tenant values' {
-        $c = @(Get-Candidate -Blueprint (New-Group 'G') -Tenant (New-Group 'G'), (New-Policy 'New' -User 'emergency@fabrikam.onmicrosoft.com'))
+        $c = @(Get-Candidate -Blueprint (New-Group 'G') -Tenant (New-Group 'G'), (New-Policy 'New' -User 'emergency@$OrganizationName'))
         $new = $c | Where-Object Id -eq 'AADConditionalAccessPolicy|New'
         $new.InBlueprint | Should -BeFalse
         $new.TargetRecord.Properties.ExcludeUsers | Should -Be @('{{BreakGlass}}')
@@ -261,7 +261,7 @@ Describe 'Get-PEBlueprintCandidate' {
     }
 
     It 'marks a changed item and keeps one the tenant no longer has' {
-        $c = @(Get-Candidate -Blueprint (New-Policy 'P'), (New-Group 'Gone') -Tenant (New-Policy 'P' -State 'disabled' -User 'emergency@fabrikam.onmicrosoft.com'))
+        $c = @(Get-Candidate -Blueprint (New-Policy 'P'), (New-Group 'Gone') -Tenant (New-Policy 'P' -State 'disabled' -User 'emergency@$OrganizationName'))
         $p = $c | Where-Object Id -eq 'AADConditionalAccessPolicy|P'
         $p.InBlueprint | Should -BeTrue
         $p.Changed | Should -BeTrue
@@ -324,5 +324,76 @@ Describe 'New-PEDriftReport.ps1 with a Blueprint' {
         $extra.Count | Should -Be 1
         $extra[0].Approvable | Should -BeFalse
         $extra[0].Reason | Should -BeLike '*BreakGlass*'
+    }
+}
+
+# DSC writes the tenant's own domain in an export as the literal text $OrganizationName (C1).
+Describe 'tenant values in the form an export writes them' {
+    BeforeAll {
+        $script:ProdCfg = Get-PETokenMap -Config @{ TenantDomain = 'contoso.onmicrosoft.com'; Values = @{ BreakGlass = 'bg@contoso.onmicrosoft.com' } }
+        $script:DevCfg = Get-PETokenMap -Config @{ TenantDomain = 'fabrikam.onmicrosoft.com'; Values = @{ BreakGlass = 'emergency@fabrikam.onmicrosoft.com' } }
+        function New-Record ($Properties) { [pscustomobject]@{ ResourceType = 'AADConditionalAccessPolicy'; Key = 'P'; Workload = 'Entra ID'; TenantId = 't'; Properties = $Properties } }
+    }
+    It 'writes the break-glass account as its token and fills in the other tenant''s, in the export''s form' {
+        $saved = ConvertTo-PEToken -Record (New-Record @{ ExcludeUsers = @('bg@$OrganizationName', 'other@$OrganizationName') }) -Map $ProdCfg
+        $saved.Properties['ExcludeUsers'] | Should -Be @('{{BreakGlass}}', 'other@$OrganizationName')
+        (Expand-PEToken -Record $saved -Map $DevCfg).Record.Properties['ExcludeUsers'] | Should -Be @('emergency@$OrganizationName', 'other@$OrganizationName')
+    }
+    It 'writes SharePoint and mail-routing hosts of the tenant as a token too, and no other name' {
+        $saved = ConvertTo-PEToken -Record (New-Record @{ A = 'https://contoso.sharepoint.com/sites/x'; B = 'https://contoso-my.sharepoint.com'; C = 'u@contoso.mail.onmicrosoft.com'; D = 'https://mycontoso.sharepoint.com'; E = 'contoso' }) -Map $ProdCfg
+        $out = (Expand-PEToken -Record $saved -Map $DevCfg).Record.Properties
+        $out['A'] | Should -Be 'https://fabrikam.sharepoint.com/sites/x'
+        $out['B'] | Should -Be 'https://fabrikam-my.sharepoint.com'
+        $out['C'] | Should -Be 'u@fabrikam.mail.onmicrosoft.com'
+        $out['D'] | Should -Be 'https://mycontoso.sharepoint.com'
+        $out['E'] | Should -Be 'contoso'
+    }
+}
+
+Describe 'a figure that does not say 100 about what was not read' {
+    BeforeAll {
+        function Get-Figure ([string]$Log, [switch]$NoLog, [string[]]$Tenant = @((New-Group 'G')), [string[]]$Blueprint = @((New-Group 'G')))
+        {
+            $file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
+            $prod = New-PEStateFromExport -Path (New-Export -Block $Blueprint) -TenantId 'contoso.onmicrosoft.com'
+            Save-PEBlueprintFile -Path $file -Record @($prod.Records) -SourceTenant 'Prod' -SavedBy 'Test'
+            $export = New-Export -Block $Tenant
+            if ($NoLog) { Remove-Item (Join-Path $export 'export.log') } elseif ($Log) { Add-Content (Join-Path $export 'export.log') -Value $Log -Encoding utf8 }
+            $out = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $null = & (Join-Path $PSScriptRoot '..\tools\New-PEDriftReport.ps1') -BlueprintPath $file -ConfigValues $script:Dev -TargetExportPath $export `
+                -TargetTenantDomain 'fabrikam.onmicrosoft.com' -OutputPath $out -TargetRun '5' -Tenant dev -TargetLabel Dev
+            (Get-Content (Join-Path $out 'compliance.json') -Raw | ConvertFrom-Json).Compliance
+        }
+    }
+    It 'stays under 100 when Graph returned fewer items than it reported' {
+        $c = Get-Figure -Log 'Graph reported 40 items but only 1 were returned'
+        $c.Percent | Should -BeLessThan 100
+        ($c.Warnings -join ' ') | Should -BeLike '*fewer*'
+    }
+    It 'stays under 100 when there is no export log' {
+        $c = Get-Figure -NoLog
+        $c.Percent | Should -Not -Be 100
+        ($c.Warnings -join ' ') | Should -BeLike '*export.log*'
+    }
+    It 'counts a Blueprint type the export never looked at as not assessed, not as missing' {
+        $c = Get-Figure -Blueprint (New-Policy 'P'), (New-Group 'G')
+        $c.NotAssessed | Should -Be 1
+    }
+}
+
+Describe 'what the Edit Blueprint screen is given' {
+    It 'includes security types the export read that have no items, so they can be marked must be empty' {
+        $file = Join-Path $TestDrive 'empty-types.json'
+        Save-PEBlueprintFile -Path $file -Record @() -MustBeEmpty 'EXOTransportRule' -SourceTenant 'Dev' -SavedBy 'Test'
+        $types = @(Get-PEBlueprintEmptyType -Blueprint (Read-PEBlueprintFile -Path $file) -ReadType 'AADConditionalAccessPolicy', 'AADApplication' -Candidate @())
+        @($types.ResourceType | Sort-Object) | Should -Be @('AADConditionalAccessPolicy', 'EXOTransportRule')
+        ($types | Where-Object ResourceType -EQ 'EXOTransportRule').Workload | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'exclusive areas' {
+    It 'includes <_>' -ForEach 'EXOSafeLinksRule', 'EXOSafeAttachmentRule', 'EXOAntiPhishRule', 'EXOMalwareFilterRule', 'IntuneWifiConfigurationPolicyWindows10', 'IntuneVPNConfigurationPolicyIOS',
+        'IntuneTrustedRootCertificateIOS', 'IntuneDeviceFeaturesConfigurationPolicyIOS', 'IntuneEndpointDetectionAndResponsePolicyWindows10', 'IntuneExploitProtectionPolicyWindows10SettingCatalog', 'AADPermissionGrantPolicy' {
+        Test-PEBlueprintExclusive -ResourceType $_ | Should -BeTrue
     }
 }

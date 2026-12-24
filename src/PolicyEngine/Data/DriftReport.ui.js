@@ -254,7 +254,7 @@
     var c = data.Compliance;
     if (!c) { return null; }
     var lead = c.Percent === null ? 'Blueprint compliance: there is no Blueprint yet' : 'Blueprint compliance: ' + c.Percent + '%';
-    return h('p', {}, [h('strong', { text: lead }), ' (' + c.Matching + ' of ' + plural(c.BlueprintItems, 'item matches', 'items match') + '; ' + plural(c.Extras, 'extra', 'extras') + ' in security areas; ' + c.NotAssessed + ' not assessed)']);
+    return h('p', {}, [h('strong', { text: lead }), ' (' + c.Matching + ' of ' + plural(c.BlueprintItems, 'item matches', 'items match') + '; ' + plural(c.Extras, 'extra', 'extras') + ' in security areas; ' + c.NotAssessed + ' not assessed)'].concat((c.Warnings || []).map(function (w) { return h('span', { 'class': 'muted small', text: ' Not the whole picture: ' + w + '.' }); })));
   }
 
   function viewOverview() {

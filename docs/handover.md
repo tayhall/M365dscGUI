@@ -325,8 +325,22 @@ default branch. Where it is stricter than the design:
 - If users or groups were not read completely and the lockout rule depends on them, the policy is skipped. If users were not exported at all,
   an excluded user is taken on trust.
 
+Exports write the tenant's own domain as `$OrganizationName`; `Values` are written in the config as normal addresses and matched in that
+form, and SharePoint and `mail.onmicrosoft.com` hosts become `{{TenantName}}`. The figure never reads 100 with a Graph shortfall or a missing
+export.log (the report says why), and a type with no records and no Ok line in the log counts as not read. A dynamic group's members are not in
+an export, so a policy that excludes only dynamic groups cannot be enforced from the Blueprint: exclude the break-glass account or a static
+group too.
+
+Known gaps (small, not fixed):
+
+- Intune's own `{{...}}` text (for example `{{DeviceName}}`) reads as a missing token, so such an item is not assessed.
+- A new DSC version pin refuses the file; there is no command that only bumps its version.
+- A custom authentication strength the export lacks is not warned about when saving (groups and named locations are).
+- The page matches what an item needs by exact case; an Update row's lockout reason also says "created as report-only".
+
 Open:
 
+- **Compare two real exports whose break-glass names differ** before relying on the figure: the first live runs had identical demo sets.
 - **Tenant-to-tenant compare ignores export.log** (older than the Blueprint, not changed): the upload check reads only export.ps1, so a type
   the target failed to export can show as Missing with a Create offered. The Blueprint comparison reads the log itself.
 - The tenant configs have no `Values` yet; the domain and organisation name become tokens without them. Break-glass accounts need names there.

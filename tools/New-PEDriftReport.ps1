@@ -12,8 +12,12 @@
 param
 (
     # Folders holding export.ps1 (and export.log): PreProd (what Dev should look like) and Dev.
-    [Parameter(Mandatory)]
-    [string]$SourceExportPath,
+    [string]$SourceExportPath = '',
+
+    # Instead of a source export: blueprint\Blueprint.json, with the target tenant's token values (Get-PETokenMap). The report is then
+    # the target against the Blueprint.
+    [string]$BlueprintPath = '',
+    [System.Collections.IDictionary]$ConfigValues = @{},
 
     [Parameter(Mandatory)]
     [string]$TargetExportPath,
@@ -29,7 +33,6 @@ param
     [string]$OutputPath,
 
     # The Azure DevOps run ids of the two export runs, recorded in the approved list so Apply can fetch the very same exports.
-    [Parameter(Mandatory)]
     [ValidatePattern('\A\d{1,12}\z')]
     [string]$SourceRun,
 
@@ -64,7 +67,9 @@ $env:PE_PROGRESS = '1'
 function Write-Step { param ([string]$Message) Write-Host ('[{0:HH:mm:ss}] {1}' -f [datetime]::Now, $Message) }
 Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
 
-foreach ($path in $SourceExportPath, $TargetExportPath)
+$useBlueprint = [bool]$BlueprintPath
+if (-not $useBlueprint -and -not ($SourceExportPath -and $SourceRun)) { throw 'Give -SourceExportPath and -SourceRun, or -BlueprintPath.' }
+foreach ($path in @($SourceExportPath, $TargetExportPath) | Where-Object { $_ })
 {
     if (-not (Test-Path -LiteralPath (Join-Path $path 'export.ps1'))) { throw "No export.ps1 in $path" }
 }
@@ -77,21 +82,38 @@ $work = Join-Path $OutputPath ('.report-work-' + [guid]::NewGuid().ToString('N')
 try
 {
     Write-Step 'Drift report: comparing the exports.'
-    $comparison = Invoke-PEExportComparison -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath `
-        -TargetTenantDomain $TargetTenantDomain -SourceTenantDomain $SourceTenantDomain -DataRoot $work -CompleteWorkload $CompleteWorkload -WarningAction SilentlyContinue
+    $blueprintArguments = @{}
+    $sourceArguments = @{ SourceExportPath = $SourceExportPath; SourceTenantDomain = $SourceTenantDomain }
+    if ($useBlueprint)
+    {
+        $loaded = Get-PEBlueprintState -Path $BlueprintPath -Map $ConfigValues
+        $sourceArguments = @{ SourceState = $loaded.State; SourceTenantDomain = 'blueprint.invalid' }
+        $blueprintArguments = @{ BlueprintMode = $true; MustBeEmpty = @($loaded.State.Meta.MustBeEmpty); Unresolved = $loaded.Unresolved }
+        $SourceTenant = 'blueprint'
+        $SourceLabel = 'Blueprint'
+        if (-not $ReadOnlyReason) { $ReadOnlyReason = 'Applying from the Blueprint is not built yet.' }
+    }
+    $comparison = Invoke-PEExportComparison @sourceArguments -TargetExportPath $TargetExportPath `
+        -TargetTenantDomain $TargetTenantDomain -DataRoot $work -CompleteWorkload $CompleteWorkload -WarningAction SilentlyContinue
 
     $targetState = New-PEStateFromExport -Path (Resolve-Path -LiteralPath $TargetExportPath).ProviderPath -AllowMissingLog -WarningAction SilentlyContinue
-    $source = @{ Run = $SourceRun; ExportedAt = [string]$comparison.SourceState.Meta.ExportedAt; Fingerprint = (Get-PEExportFingerprint -Path $SourceExportPath) }
+    $source = if ($useBlueprint)
+    {
+        @{ Run = '0'; ExportedAt = [string]$comparison.SourceState.Meta.ExportedAt
+            Fingerprint = $(if (Test-Path -LiteralPath $BlueprintPath) { Get-PEBlueprintFingerprint -Path $BlueprintPath } else { '0' * 64 }) }
+    }
+    else { @{ Run = $SourceRun; ExportedAt = [string]$comparison.SourceState.Meta.ExportedAt; Fingerprint = (Get-PEExportFingerprint -Path $SourceExportPath) } }
     $target = @{ Run = $TargetRun; ExportedAt = [string]$targetState.Meta.ExportedAt; Fingerprint = (Get-PEExportFingerprint -Path $TargetExportPath) }
 
     Write-Step 'Drift report: asking the engine which items can be approved.'
-    $data = Get-PEDriftReportData -Comparison $comparison -Tenant $Tenant -SourceTenant $SourceTenant -Source $source -Target $target -SourceLabel $SourceLabel -TargetLabel $TargetLabel -ReadOnlyReason $ReadOnlyReason
+    $data = Get-PEDriftReportData -Comparison $comparison -Tenant $Tenant -SourceTenant $SourceTenant -Source $source -Target $target -SourceLabel $SourceLabel -TargetLabel $TargetLabel -ReadOnlyReason $ReadOnlyReason @blueprintArguments
     Write-Step 'Drift report: writing the HTML.'
     New-PEDriftReportHtml -Data $data -Path $report -Title "Drift report: $SourceLabel to $TargetLabel" | Out-Null
     Write-Step 'Drift report: done.'
     $approvable = @($data.Items | Where-Object Approvable).Count
     $coverage = $data.Coverage
-    "Drift report: $(@($data.Items | Where-Object { -not $_.Suppressed -and -not $_.NotCompared }).Count) drift items, $approvable approvable; $($data.Totals.Suppressed) suppressed as expected differences; $($coverage.TypesNotCompared) of $($coverage.TypesSeen) types not compared ($report)"
+    if ($data.Compliance) { "Blueprint: $($data.Compliance.Matching) of $($data.Compliance.BlueprintItems) item(s) match$(if ($null -ne $data.Compliance.Percent) { " ($($data.Compliance.Percent)%)" }), $($data.Compliance.Extras) extra(s) in security areas, $($data.Compliance.NotAssessed) not assessed" }
+    "Drift report: $(@($data.Items | Where-Object { -not $_.Suppressed -and -not $_.NotCompared -and -not $_.Information }).Count) drift items, $approvable approvable; $($data.Totals.Suppressed) suppressed as expected differences; $($coverage.TypesNotCompared) of $($coverage.TypesSeen) types not compared ($report)"
 }
 finally
 {

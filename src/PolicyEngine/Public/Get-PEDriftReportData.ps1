@@ -63,7 +63,13 @@ function Get-PEDriftReportData
         [datetime]$GeneratedUtc = [datetime]::UtcNow,
 
         [ValidateRange(10, 100000)]
-        [int]$MaxValueLength = 4000
+        [int]$MaxValueLength = 4000,
+
+        # The source is a Blueprint (Get-PEBlueprintState): extras outside the exclusive areas are information, not drift, and the
+        # result carries Compliance. -MustBeEmpty and -Unresolved are the Blueprint's Meta.MustBeEmpty and the items left out of it.
+        [switch]$BlueprintMode,
+        [string[]]$MustBeEmpty = @(),
+        [AllowNull()] [AllowEmptyCollection()] [object[]]$Unresolved = @()
     )
 
     $actionFor = @{ Missing = 'Create'; Changed = 'Update'; TargetOnly = 'Remove' }
@@ -79,6 +85,16 @@ function Get-PEDriftReportData
     $state = $Comparison.Check.State
     $managedTypes = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($record in @($blueprint.Records)) { [void]$managedTypes.Add([string]$record.ResourceType) }
+
+    $Unresolved = @($Unresolved | Where-Object { $null -ne $_ })
+    $inBlueprint = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $unresolvedIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($BlueprintMode)
+    {
+        foreach ($record in @((Select-PEComparedRecord -Records $blueprint.Records -Excluded (Get-PEExcludedTypeMap)).Kept)) { [void]$inBlueprint.Add("$($record.ResourceType)|$($record.Key)") }
+        foreach ($item in $Unresolved) { [void]$unresolvedIds.Add("$($item.ResourceType)|$($item.Key)"); [void]$managedTypes.Add([string]$item.ResourceType) }
+        foreach ($type in $MustBeEmpty) { [void]$managedTypes.Add($type) }
+    }
 
     # Pass 1: one entry per open finding; the cheap rules decide some of them, the rest wait for the engine.
     $entries = [System.Collections.Generic.List[object]]::new()
@@ -98,7 +114,20 @@ function Get-PEDriftReportData
         $ask = $false
 
         $cause = $null
-        if ($suppressed)
+        $information = $false
+        if ($BlueprintMode)
+        {
+            # An item the tenant has no token value for is listed once, below, as not compared.
+            if ($unresolvedIds.Contains("$($finding.ResourceType)|$key")) { continue }
+            if (-not $suppressed -and $kind -in 'TargetOnly', 'Ambiguous' -and -not $inBlueprint.Contains("$($finding.ResourceType)|$key"))
+            {
+                $type = [string]$finding.ResourceType
+                $builtIn = $null -ne $finding.TargetRecord -and (Test-PEReportBuiltIn -ResourceType $type -Record $finding.TargetRecord -BuiltInType @('AADRoleDefinition'))
+                $information = $builtIn -or -not ($type -in $MustBeEmpty -or ((Test-PEBlueprintExclusive -ResourceType $type) -and $managedTypes.Contains($type)))
+            }
+        }
+        if ($information) { $reason = 'not in the Blueprint' }
+        elseif ($suppressed)
         {
             # Shown, never counted as drift, never approvable: the rule that matched says why (Data\NoiseRules.psd1).
             $reason = "$($finding.RuleId): $($finding.Reason)"
@@ -131,7 +160,13 @@ function Get-PEDriftReportData
         }
 
         $entries.Add([pscustomobject]@{ Finding = $finding; Kind = $kind; Action = $action; Key = $key; Ask = $ask; Approvable = $false; Reason = $reason
-                NotCompared = (-not $suppressed -and $kind -in 'Excluded', 'NotChecked', 'NotAvailable'); Suppressed = $suppressed; Cause = $cause })
+                NotCompared = (-not $suppressed -and $kind -in 'Excluded', 'NotChecked', 'NotAvailable'); Suppressed = $suppressed; Cause = $cause; Information = $information; ItemOnly = $false })
+    }
+    foreach ($item in $Unresolved)
+    {
+        $finding = [pscustomobject]@{ ResourceType = [string]$item.ResourceType; Workload = (Get-PEWorkload -ResourceType ([string]$item.ResourceType)); Differences = @(); BlueprintRecord = $null; TargetRecord = $null }
+        $entries.Add([pscustomobject]@{ Finding = $finding; Kind = 'NotChecked'; Action = $null; Key = [string]$item.Key; Ask = $false; Approvable = $false
+                Reason = "this tenant has no value for {{$($item.Token)}} (the Values table of its config)"; NotCompared = $true; Suppressed = $false; Cause = $null; Information = $false; ItemOnly = $true })
     }
 
     if ($ReadOnlyReason)
@@ -182,6 +217,7 @@ function Get-PEDriftReportData
             Approvable   = $entry.Approvable
             NotCompared  = $entry.NotCompared
             Suppressed   = $entry.Suppressed
+            Information  = $entry.Information
             RuleId       = $(if ($entry.Suppressed) { [string]$entry.Finding.RuleId } else { '' })
             Cause        = $(if ($entry.Cause) { $entry.Cause.Id } else { '' })
             CauseLabel   = $(if ($entry.Cause) { $entry.Cause.Label } else { '' })
@@ -200,6 +236,7 @@ function Get-PEDriftReportData
     foreach ($entry in $entries)
     {
         $type = [string]$entry.Finding.ResourceType
+        if ($entry.ItemOnly) { continue }
         if ($entry.NotCompared)
         {
             # An Excluded finding of a type with a record rule says only some records were left out: the others were compared.
@@ -243,7 +280,38 @@ function Get-PEDriftReportData
             })
     }
 
-    $drift = @($items | Where-Object { -not $_.NotCompared -and -not $_.Suppressed })
+    $drift = @($items | Where-Object { -not $_.NotCompared -and -not $_.Suppressed -and -not $_.Information })
+
+    $compliance = $null
+    if ($BlueprintMode)
+    {
+        $entryById = @{}
+        foreach ($entry in $entries) { if ($entry.Key -and -not $entry.ItemOnly) { $entryById["$($entry.Finding.ResourceType)|$($entry.Key)"] = $entry } }
+        $drifted = 0
+        $unassessed = 0
+        foreach ($id in $inBlueprint)
+        {
+            $type = ($id -split '\|', 2)[0]
+            $entry = $entryById[$id]
+            if ($notComparedTypes.Contains($type)) { $unassessed++ }
+            elseif ($null -eq $entry -or $entry.Suppressed) { continue }
+            elseif ($entry.Kind -in 'Missing', 'Changed') { $drifted++ }
+            else { $unassessed++ }
+        }
+        $total = $inBlueprint.Count + $Unresolved.Count
+        $matching = $total - $drifted - $unassessed - $Unresolved.Count
+        # Not assessed also covers what could hide an extra: a doubled name in an exclusive area, and an unread 'must be empty' type.
+        $notAssessed = $unassessed + $Unresolved.Count + @($drift | Where-Object { $_.Kind -eq 'Ambiguous' -and -not $inBlueprint.Contains("$($_.ResourceType)|$($_.Key)") }).Count +
+            @($MustBeEmpty | Where-Object { $notComparedTypes.Contains($_) }).Count
+        $extras = @($drift | Where-Object Kind -EQ 'TargetOnly').Count
+        $percent = $null
+        if ($total -gt 0)
+        {
+            $percent = [int][math]::Floor(100 * $matching / $total)
+            if ($percent -ge 100 -and ($extras -gt 0 -or $notAssessed -gt 0)) { $percent = 99 }
+        }
+        $compliance = [pscustomobject][ordered]@{ Matching = $matching; BlueprintItems = $total; Extras = $extras; NotAssessed = $notAssessed; Percent = $percent }
+    }
     $approvableItems = @($items | Where-Object Approvable)
     # Total counts resources: the identical ones plus one per drift item (an Ambiguous finding is one item for all the records behind it).
     $totals = [pscustomobject][ordered]@{
@@ -260,6 +328,7 @@ function Get-PEDriftReportData
         CannotApprove = @($drift | Where-Object { -not $_.Approvable }).Count
         NotCompared   = @($items | Where-Object NotCompared).Count
         Suppressed    = @($items | Where-Object Suppressed).Count
+        Information   = @($items | Where-Object Information).Count
     }
 
     # Record counts per type on both sides, for the totals (types that only have drift items are listed too).
@@ -316,6 +385,7 @@ function Get-PEDriftReportData
             WorkloadOrder = $workloadOrder
         }
         Totals = $totals
+        Compliance = $compliance
         Coverage = $coverage
         Types  = @($types)
         Items  = @($items | Sort-Object ResourceType, Key, Kind)

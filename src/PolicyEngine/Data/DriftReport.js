@@ -136,7 +136,7 @@
   }
 
   // ---- workloads, types and totals -------------------------------------------------------------------------------------------
-  var KINDS = ['', 'Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Suppressed', 'Identical', 'IdenticalBuiltIn'];
+  var KINDS = ['', 'Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Suppressed', 'Information', 'Identical', 'IdenticalBuiltIn'];
   var GROUP_ORDER = { 'different': 0, 'excluded': 1, 'ignored': 2, 'only-source': 3, 'only-target': 4, 'same': 5 };
   var typeWorkloads = typeof WeakMap === 'function' ? new WeakMap() : null;
 
@@ -156,11 +156,12 @@
 
   // Create / Update / Remove / Other count the drift items by what they are (Other: Ambiguous, PossibleRename and the like), whether or not they can be
   // approved; Cannot counts the drift items that cannot be approved, of any kind. Identical counts the resources that match and are yours; IdenticalBuiltIn the ones\n  // that match and that every tenant has (role definitions, role settings, role policy rules: Data\DriftReportGroups.psd1).
-  function emptyCounts() { return { Create: 0, Update: 0, Remove: 0, Other: 0, Cannot: 0, NotCompared: 0, Suppressed: 0, Drift: 0, Identical: 0, IdenticalBuiltIn: 0 }; }
+  function emptyCounts() { return { Create: 0, Update: 0, Remove: 0, Other: 0, Cannot: 0, NotCompared: 0, Suppressed: 0, Information: 0, Drift: 0, Identical: 0, IdenticalBuiltIn: 0 }; }
 
   function addItem(counts, item) {
     if (item.Suppressed) { counts.Suppressed += 1; return; }
     if (item.NotCompared) { counts.NotCompared += 1; return; }
+    if (item.Information) { counts.Information += 1; return; }
     if (item.Action) { counts[item.Action] += 1; } else { counts.Other += 1; }
     if (!item.Approvable) { counts.Cannot += 1; }
     counts.Drift += 1;
@@ -196,7 +197,7 @@
     var typeNodes = Object.create(null);
     function typeNode(resourceType, workload, source, target, identical, builtIn) {
       if (typeNodes[resourceType]) { return typeNodes[resourceType]; }
-      var node = { ResourceType: resourceType, source: source || 0, target: target || 0, identical: identical || 0, identicalBuiltIn: builtIn || 0, counts: emptyCounts(), items: [], notCompared: [], suppressed: [], identicalItems: [], builtInItems: [] };
+      var node = { ResourceType: resourceType, source: source || 0, target: target || 0, identical: identical || 0, identicalBuiltIn: builtIn || 0, counts: emptyCounts(), items: [], notCompared: [], suppressed: [], information: [], identicalItems: [], builtInItems: [] };
       node.counts.Identical = node.identical;
       node.counts.IdenticalBuiltIn = node.identicalBuiltIn;
       typeNodes[resourceType] = node;
@@ -214,7 +215,7 @@
     data.Items.forEach(function (item) {
       var node = typeNode(item.ResourceType, workloadOf(data, item), 0, 0, 0);
       var w = byWorkload[workloadOf(data, item)];
-      if (item.Suppressed) { node.suppressed.push(item); } else if (item.NotCompared) { node.notCompared.push(item); } else { node.items.push(item); }
+      if (item.Suppressed) { node.suppressed.push(item); } else if (item.NotCompared) { node.notCompared.push(item); } else if (item.Information) { node.information.push(item); } else { node.items.push(item); }
       addItem(node.counts, item);
       addItem(w.counts, item);
     });

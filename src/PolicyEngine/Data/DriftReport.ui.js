@@ -29,8 +29,8 @@
   var ARROW_TO = String.fromCharCode(0x2192);
   var DOT = ' ' + String.fromCharCode(0xb7) + ' ';
   var STORE_KEY = 'pe-drift-report:' + data.Meta.ReportId;
-  var KIND_CHIPS = ['Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Suppressed', 'Identical', 'IdenticalBuiltIn'];
-  var KIND_TEXT = { Other: 'Other drift', Cannot: 'Cannot be approved', NotCompared: 'Not compared', Suppressed: 'Suppressed (expected differences)', Identical: 'Identical', IdenticalBuiltIn: 'Built-in identical' };
+  var KIND_CHIPS = ['Create', 'Update', 'Remove', 'Other', 'Cannot', 'NotCompared', 'Suppressed', 'Information', 'Identical', 'IdenticalBuiltIn'];
+  var KIND_TEXT = { Other: 'Other drift', Cannot: 'Cannot be approved', NotCompared: 'Not compared', Suppressed: 'Suppressed (expected differences)', Information: 'Not in the Blueprint (information)', Identical: 'Identical', IdenticalBuiltIn: 'Built-in identical' };
 
   // ---- state ---------------------------------------------------------------------------------------------------------------------
   var S = {
@@ -153,7 +153,7 @@
   // The filter for "select all": kinds that have no checkboxes (Cannot, Not compared) select nothing.
   function filterForSelect(extra) {
     var f = S.filter;
-    var kind = (f.kind === 'Cannot' || f.kind === 'NotCompared' || f.kind === 'Suppressed' || f.kind === 'Identical' || f.kind === 'IdenticalBuiltIn' || f.kind === 'Other') ? '__none__' : f.kind;
+    var kind = (f.kind === 'Cannot' || f.kind === 'NotCompared' || f.kind === 'Suppressed' || f.kind === 'Information' || f.kind === 'Identical' || f.kind === 'IdenticalBuiltIn' || f.kind === 'Other') ? '__none__' : f.kind;
     var out = { workload: f.workload, type: f.type, kind: kind, text: f.text };
     Object.keys(extra || {}).forEach(function (key) { out[key] = extra[key]; });
     return out;
@@ -248,6 +248,14 @@
     return h('p', { 'class': 'muted small', text: text });
   }
 
+  // Against a Blueprint: how much of it the tenant matches (data.Compliance, from the engine).
+  function complianceLine() {
+    var c = data.Compliance;
+    if (!c) { return null; }
+    var lead = c.Percent === null ? 'Blueprint compliance: there is no Blueprint yet' : 'Blueprint compliance: ' + c.Percent + '%';
+    return h('p', {}, [h('strong', { text: lead }), ' (' + c.Matching + ' of ' + plural(c.BlueprintItems, 'item matches', 'items match') + '; ' + plural(c.Extras, 'extra', 'extras') + ' in security areas; ' + c.NotAssessed + ' not assessed)']);
+  }
+
   function viewOverview() {
     var t = data.Totals;
     var m = data.Meta;
@@ -264,8 +272,10 @@
         statCard(label('Remove'), t.OnlyTarget, 'remove', reviewRoute({ kind: 'Remove' })),
         t.Other > 0 ? statCard('Other drift', t.Other, 'cannot', reviewRoute({ kind: 'Other' })) : null,
         statCard('Not compared (gaps)', t.NotCompared || 0, 'cannot', reviewRoute({ kind: 'NotCompared' })),
-        (t.Suppressed || 0) > 0 ? statCard('Suppressed', t.Suppressed, 'muted', reviewRoute({ kind: 'Suppressed' })) : null
+        (t.Suppressed || 0) > 0 ? statCard('Suppressed', t.Suppressed, 'muted', reviewRoute({ kind: 'Suppressed' })) : null,
+        (t.Information || 0) > 0 ? statCard('Not in the Blueprint', t.Information, 'muted', reviewRoute({ kind: 'Information' })) : null
       ]),
+      complianceLine(),
       coverageLine(),
       h('p', { 'class': 'muted small', text: 'Every number counts resources (a group, a policy, a user), not properties. Total = Identical + built-in identical + ' + label('Create') + ' + ' + label('Update') + ' + ' + label('Remove') + (t.Other > 0 ? ' + Other drift' : '') + '; Not compared is not in Total.' }),
       cannot > 0 ? h('p', { 'class': 'muted small' }, [link(reviewRoute({ kind: 'Cannot' }), plural(cannot, 'drifted resource', 'drifted resources') + ' cannot be approved'), ' (they are included in the numbers above).']) : null
@@ -309,6 +319,7 @@
     var list;
     if (f.kind === 'NotCompared') { list = node.notCompared; }
     else if (f.kind === 'Suppressed') { list = node.suppressed; }
+    else if (f.kind === 'Information') { list = node.information; }
     else if (f.kind === 'Identical') { list = node.identicalItems; }
     else if (f.kind === 'IdenticalBuiltIn') { list = node.builtInItems; }
     else if (f.kind === 'Cannot') { list = node.items.filter(function (i) { return !i.Approvable; }); }
@@ -342,23 +353,23 @@
       rowInputs[item.Id] = box;
     }
     var identical = item.Kind === 'Identical';
-    var kind = identical ? 'identical' : (item.NotCompared || item.Suppressed) ? 'cannot' : (item.Action || 'cannot').toLowerCase();
+    var kind = identical ? 'identical' : (item.NotCompared || item.Suppressed || item.Information) ? 'cannot' : (item.Action || 'cannot').toLowerCase();
     var changed = item.Differences.slice(0, 3).map(function (d) { return d.Property; }).join(', ') + (item.Differences.length > 3 ? ', +' + (item.Differences.length - 3) : '');
     var note = propertyNote(item);
     var line = h('div', { 'class': 'row' }, [
       h('span', { 'class': 'pick' }, [box]),
-      h('span', { 'class': 'badge ' + kind, text: identical ? 'Identical' : item.Suppressed ? 'Suppressed' : item.NotCompared ? (item.CauseLabel || item.Kind) : label(item.Action) }),
+      h('span', { 'class': 'badge ' + kind, text: identical ? 'Identical' : item.Suppressed ? 'Suppressed' : item.Information ? 'Information' : item.NotCompared ? (item.CauseLabel || item.Kind) : label(item.Action) }),
       h('span', { 'class': 'key', text: item.Key ? item.Key : (item.NotCompared ? '(whole type)' : '(no key)') }),
       item.Differences.length ? h('span', { 'class': 'muted small', text: 'differs: ' + changed }) : null,
       note ? h('span', { 'class': 'muted small', text: note }) : null,
       item.Props && item.Props.length ? link({ view: 'item', id: item.Id }, 'Details', 'lnk detail') : null
     ]);
     var node = h('div', { 'class': 'item' }, [line]);
-    if (!item.Approvable && !identical) { node.appendChild(h('div', { 'class': 'reason', text: ((item.NotCompared || item.Suppressed) ? '' : 'Cannot be approved: ') + item.Reason })); }
+    if (!item.Approvable && !identical) { node.appendChild(h('div', { 'class': 'reason', text: ((item.NotCompared || item.Suppressed || item.Information) ? '' : 'Cannot be approved: ') + item.Reason })); }
     return node;
   }
 
-  function noPicker() { return S.filter.kind === 'NotCompared' || S.filter.kind === 'Suppressed' || S.filter.kind === 'Identical' || S.filter.kind === 'IdenticalBuiltIn'; }
+  function noPicker() { return S.filter.kind === 'NotCompared' || S.filter.kind === 'Suppressed' || S.filter.kind === 'Information' || S.filter.kind === 'Identical' || S.filter.kind === 'IdenticalBuiltIn'; }
 
   function typeSection(typeNode, items) {
     var open = isOpenT(typeNode.ResourceType);
@@ -446,7 +457,7 @@
     var typesForSelect = [];
     tree.forEach(function (w) {
       if (!S.filter.workload || w.name === S.filter.workload) {
-        w.types.forEach(function (t) { if (t.counts.Drift + t.counts.NotCompared + t.counts.Suppressed + t.counts.Identical + t.counts.IdenticalBuiltIn > 0) { typesForSelect.push(t); } });
+        w.types.forEach(function (t) { if (t.counts.Drift + t.counts.NotCompared + t.counts.Suppressed + t.counts.Information + t.counts.Identical + t.counts.IdenticalBuiltIn > 0) { typesForSelect.push(t); } });
       }
     });
     var typeSelect = h('select', { 'aria-label': 'Resource type', on: { change: function () { navigateFilter({ type: typeSelect.value }); } } },
@@ -529,15 +540,15 @@
     var wrap = h('div', {}, [crumbs(trail)]);
     wrap.appendChild(h('h1', { 'class': 'mono-title', text: item.Key || item.ResourceType }));
     var identical = item.Kind === 'Identical';
-    var kindClass = identical ? 'identical' : (item.NotCompared || item.Suppressed) ? 'cannot' : (item.Action || 'cannot').toLowerCase();
-    var status = [h('span', { 'class': 'badge ' + kindClass, text: identical ? 'Identical' : item.Suppressed ? 'Suppressed' : item.NotCompared ? (item.CauseLabel || item.Kind) : label(item.Action) }), h('span', { 'class': 'muted', text: item.ResourceType + DOT + wl })];
+    var kindClass = identical ? 'identical' : (item.NotCompared || item.Suppressed || item.Information) ? 'cannot' : (item.Action || 'cannot').toLowerCase();
+    var status = [h('span', { 'class': 'badge ' + kindClass, text: identical ? 'Identical' : item.Suppressed ? 'Suppressed' : item.Information ? 'Information' : item.NotCompared ? (item.CauseLabel || item.Kind) : label(item.Action) }), h('span', { 'class': 'muted', text: item.ResourceType + DOT + wl })];
     if (item.Approvable) {
       itemBox = h('input', { type: 'checkbox', 'aria-label': 'Approve ' + item.Action + ' ' + item.Key, checked: !!S.selection[item.Id], disabled: isRemovalLocked(item) });
       itemBox.addEventListener('change', function () { setSelected([item.Id], itemBox.checked); });
       status.push(h('label', { 'class': 'inline' }, [itemBox, ' Approve this ' + item.Action.toLowerCase() + (isRemovalLocked(item) ? ' (turn on "Include removals" in Review first)' : '')]));
     }
     wrap.appendChild(h('div', { 'class': 'status' }, status));
-    if (!item.Approvable && !identical) { wrap.appendChild(h('p', { 'class': 'reason', text: ((item.NotCompared || item.Suppressed) ? '' : 'Cannot be approved: ') + item.Reason })); }
+    if (!item.Approvable && !identical) { wrap.appendChild(h('p', { 'class': 'reason', text: ((item.NotCompared || item.Suppressed || item.Information) ? '' : 'Cannot be approved: ') + item.Reason })); }
 
     var what = item.Action === 'Create' ? 'This resource exists in ' + SRC + ' but not in ' + TGT + '. Approving it creates it in ' + TGT + ' with these properties.'
       : item.Action === 'Remove' ? 'This resource exists in ' + TGT + ' but not in ' + SRC + '. Approving it removes it from ' + TGT + '.'

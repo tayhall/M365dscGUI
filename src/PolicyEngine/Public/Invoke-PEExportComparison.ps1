@@ -19,8 +19,8 @@ function Invoke-PEExportComparison
     [OutputType([pscustomobject])]
     param
     (
-        [Parameter(Mandatory)]
-        [string]$SourceExportPath,
+        # Not needed when -SourceState is given (a Blueprint).
+        [string]$SourceExportPath = '',
 
         [Parameter(Mandatory)]
         [string]$TargetExportPath,
@@ -50,7 +50,8 @@ function Invoke-PEExportComparison
         [object]$TargetState
     )
 
-    foreach ($path in $SourceExportPath, $TargetExportPath)
+    if ($null -eq $SourceState -and -not $SourceExportPath) { throw 'Give -SourceExportPath or -SourceState.' }
+    foreach ($path in @($(if ($null -eq $SourceState) { $SourceExportPath }), $TargetExportPath) | Where-Object { $_ })
     {
         if (-not (Test-Path -LiteralPath (Join-Path $path 'export.ps1'))) { throw "No export.ps1 in $path" }
     }

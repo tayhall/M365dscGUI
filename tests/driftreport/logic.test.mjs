@@ -130,3 +130,16 @@ test('refuses two items whose Action, type and key differ only in letter case (t
 test('select all with the Cannot-be-approved kind selects nothing', () => {
   assert.deepEqual(R.selectAll(data, { kind: 'Cannot' }, { includeRemovals: true }), []);
 });
+
+test('information items are listed apart and are not drift', () => {
+  const info = { Id: 'Remove|AADGroup|Extra', Action: 'Remove', Kind: 'TargetOnly', ResourceType: 'AADGroup', Key: 'Extra', Workload: 'Entra ID', Approvable: false, Information: true, Reason: 'not in the Blueprint', Differences: [] };
+  const tree = R.workloadTree({ Meta: {}, Types: [], Items: [info] });
+  const type = tree[0].types[0];
+  assert.equal(type.counts.Information, 1);
+  assert.equal(type.counts.Drift, 0);
+  assert.equal(type.counts.Remove, 0);
+  assert.equal(type.items.length, 0);
+  assert.equal(type.information.length, 1);
+  assert.deepEqual(R.selectAll({ Items: [info] }, {}, { includeRemovals: true }), []);
+  assert.equal(R.parseRoute('#/review?kind=Information').kind, 'Information');
+});

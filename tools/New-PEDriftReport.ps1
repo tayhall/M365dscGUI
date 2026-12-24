@@ -93,7 +93,6 @@ try
         $blueprintArguments = @{ BlueprintMode = $true; MustBeEmpty = @($loaded.State.Meta.MustBeEmpty); Unresolved = $loaded.Unresolved }
         $SourceTenant = 'blueprint'
         $SourceLabel = 'Blueprint'
-        if (-not $ReadOnlyReason) { $ReadOnlyReason = 'Applying from the Blueprint is not built yet.' }
     }
     $comparison = Invoke-PEExportComparison @sourceArguments -TargetExportPath $TargetExportPath `
         -TargetTenantDomain $TargetTenantDomain -DataRoot $work -CompleteWorkload $CompleteWorkload -WarningAction SilentlyContinue

@@ -148,3 +148,127 @@ Describe 'New-PEApprovedConfig when the generator returns no text' {
         @($r.Configs).Count | Should -Be 0
     }
 }
+
+Describe 'New-PEApprovedConfig from a Blueprint' -Tag 'Slow' {
+    BeforeAll {
+    $script:Log = Get-Content (Join-Path $PSScriptRoot 'fixtures\export-log-filtered-single.txt') -Raw
+    $script:Pin = InModuleScope PolicyEngine { Get-PEPinnedVersion -Name Microsoft365DSC }
+    $script:Prod = Get-PETokenMap -Config @{ TenantDomain = 'contoso.onmicrosoft.com'; Values = @{ BreakGlass = 'bg@contoso.onmicrosoft.com' } }
+    $script:Dev = Get-PETokenMap -Config @{ TenantDomain = 'fabrikam.onmicrosoft.com'; Values = @{ BreakGlass = 'emergency@fabrikam.onmicrosoft.com' } }
+
+    function New-Block ([string]$Type, [string]$Name, [string]$Body = '')
+    {
+        @"
+        $Type "$Type-$([guid]::NewGuid().ToString('N'))"
+        {
+            ApplicationId         = `$ConfigurationData.NonNodeData.ApplicationId;
+            CertificateThumbprint = `$ConfigurationData.NonNodeData.CertificateThumbprint;
+            DisplayName           = "$Name";
+            Ensure                = "Present";
+            $Body
+            TenantId              = `$ConfigurationData.NonNodeData.TenantId;
+        }
+"@
+    }
+    function New-Export ([string[]]$Block)
+    {
+        $folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $text = @"
+# Generated with Microsoft365DSC version $Pin
+param (
+)
+
+Configuration Entra
+{
+    param (
+    )
+
+    `$OrganizationName = `$ConfigurationData.NonNodeData.OrganizationName
+
+    Import-DscResource -ModuleName 'Microsoft365DSC' -ModuleVersion '$Pin'
+
+    Node localhost
+    {
+$($Block -join "`n")
+    }
+}
+
+Entra -ConfigurationData .\ConfigurationData.psd1
+"@
+        Set-Content -LiteralPath (Join-Path $folder 'export.ps1') -Value $text -Encoding utf8
+        Set-Content -LiteralPath (Join-Path $folder 'export.log') -Value $Log -Encoding utf8
+        $folder
+    }
+
+    function New-Policy ([string]$Name, [string]$State = 'enabled', [string]$User = 'bg@contoso.onmicrosoft.com')
+    {
+        New-Block 'AADConditionalAccessPolicy' $Name "State = `"$State`"; ExcludeUsers = @(`"$User`");"
+    }
+    function New-Group ([string]$Name) { New-Block 'AADGroup' $Name "MailNickname = `"$Name`"; SecurityEnabled = `$True; MailEnabled = `$False;" }
+
+    function New-BlueprintFile ([string[]]$Block, [string[]]$MustBeEmpty = @())
+    {
+        $file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
+        $prod = New-PEStateFromExport -Path (New-Export -Block $Block) -TenantId 'contoso.onmicrosoft.com'
+        $records = @(Select-PEBlueprintRecord -Record $prod.Records -Include '*' | ForEach-Object { ConvertTo-PEToken -Record $_ -Map $script:Prod })
+        Save-PEBlueprintFile -Path $file -Record $records -MustBeEmpty $MustBeEmpty -SourceTenant 'Prod' -SavedBy 'Test'
+        $file
+    }
+    function New-BlueprintList ([string]$File, [object[]]$Item, [string]$TargetExport)
+    {
+        New-PEApprovedList -Tenant 'dev' -SourceTenant 'blueprint' -ApprovedBy 'andrew' -ModuleVersion $script:Pin -Item $Item `
+            -Source @{ Run = '0'; ExportedAt = '2026-11-03T10:00:00Z'; Fingerprint = (Get-PEBlueprintFingerprint -Path $File) } `
+            -Target @{ Run = '2'; ExportedAt = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); Fingerprint = (Get-PEExportFingerprint -Path $TargetExport) }
+    }
+    function Approve ($Action, $Type, $Key) { @{ Action = $Action; ResourceType = $Type; Key = $Key; ExcludedProperties = @() } }
+    function Get-FromBlueprint ([string[]]$Blueprint, [string[]]$Tenant, [object[]]$Item, [string[]]$MustBeEmpty = @(), [hashtable]$Map = $script:Dev)
+    {
+        $file = New-BlueprintFile -Block $Blueprint -MustBeEmpty $MustBeEmpty
+        $export = New-Export -Block $Tenant
+        New-PEApprovedConfig -List (New-BlueprintList $file $Item $export) -BlueprintPath $file -TokenMap $Map -TargetExportPath $export `
+            -TargetTenantDomain 'fabrikam.onmicrosoft.com' -DataRoot (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) -CompleteWorkload 'AAD' -WarningAction SilentlyContinue
+    }
+    }
+
+    It 'creates and updates with the Blueprint''s values and the target''s tokens' {
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P'), (New-Group 'G') -Tenant (New-Policy 'P' -State 'disabled' -User 'emergency@fabrikam.onmicrosoft.com') `
+            -Item (Approve Create AADGroup G), (Approve Update AADConditionalAccessPolicy P)
+        @($r.Items.Outcome) | Should -Be @('ToApply', 'ToApply') -Because ($r.Items.Reason -join '; ')
+        $text = @($r.Configs.Text) -join "`n"
+        $text | Should -Match 'emergency@fabrikam\.onmicrosoft\.com'
+        $text | Should -Not -Match 'contoso|\{\{'
+        $text | Should -Match "State\s*=\s*'enabled'"
+    }
+
+    It 'removes an exclusive extra' {
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'emergency@fabrikam.onmicrosoft.com'), (New-Policy 'Q') -Item (Approve Remove AADConditionalAccessPolicy Q)
+        $r.Items[0].Outcome | Should -Be 'ToApply'
+        $r.Configs[0].Phase | Should -Be 'Removals'
+    }
+
+    It 'removes the only item of a MustBeEmpty type' {
+        $r = Get-FromBlueprint -Blueprint (New-Group 'G') -Tenant (New-Group 'G'), (New-Policy 'Q') -MustBeEmpty 'AADConditionalAccessPolicy' -Item (Approve Remove AADConditionalAccessPolicy Q)
+        $r.Items[0].Outcome | Should -Be 'ToApply'
+    }
+
+    It 'skips a Remove of an information item' {
+        $r = Get-FromBlueprint -Blueprint (New-Group 'G') -Tenant (New-Group 'G'), (New-Group 'Other') -Item (Approve Remove AADGroup Other)
+        $r.Items[0].Outcome | Should -Be 'Skipped'
+        $r.Items[0].Reason | Should -BeLike '*information*'
+        @($r.Configs).Count | Should -Be 0
+    }
+
+    It 'skips an item with an unresolved token and says which' {
+        $map = Get-PETokenMap -Config @{ TenantDomain = 'fabrikam.onmicrosoft.com' }
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Group 'G') -Map $map -Item (Approve Create AADConditionalAccessPolicy P)
+        $r.Items[0].Outcome | Should -Be 'Skipped'
+        $r.Items[0].Reason | Should -BeLike '*BreakGlass*'
+    }
+
+    It 'creates a group before the policy that uses it' {
+        $policy = New-Block 'AADConditionalAccessPolicy' 'P' 'State = "enabled"; ExcludeGroups = @("Exempt");'
+        $r = Get-FromBlueprint -Blueprint $policy, (New-Group 'Exempt') -Tenant (New-Group 'G') -Item (Approve Create AADConditionalAccessPolicy P), (Approve Create AADGroup Exempt)
+        @($r.Configs.ResourceType) | Should -Be @('AADGroup', 'AADConditionalAccessPolicy')
+    }
+}

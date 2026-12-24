@@ -25,8 +25,11 @@ param
     [string]$ListPath,
 
     # Folders holding export.ps1 and export.log: the source (what the target should look like) and the target. They must be the exports the list names.
-    [Parameter(Mandatory)]
-    [string]$SourceExportPath,
+    [string]$SourceExportPath = '',
+
+    # Instead of a source export, for a list whose SourceTenant is 'blueprint': blueprint\Blueprint.json and the target tenant's token values.
+    [string]$BlueprintPath = '',
+    [System.Collections.IDictionary]$TokenMap = @{},
 
     [Parameter(Mandatory)]
     [string]$TargetExportPath,
@@ -76,9 +79,23 @@ if ($ExpectedSourceTenant -and $listSource -cne $ExpectedSourceTenant)
     throw "The approved list's source export is of tenant '$listSource', but this run was given the '$ExpectedSourceTenant' export as the source. Nothing was built."
 }
 
+$fromBlueprint = $listSource -ceq 'blueprint'
+if ($fromBlueprint -and -not $BlueprintPath) { throw "The approved list was made against the Blueprint: give -BlueprintPath, not a source export. Nothing was built." }
+if (-not $fromBlueprint -and ($BlueprintPath -or -not $SourceExportPath)) { throw "The approved list's source is an export of '$listSource': give -SourceExportPath, not -BlueprintPath. Nothing was built." }
+if ($fromBlueprint)
+{
+    if (-not (Test-Path -LiteralPath $BlueprintPath -PathType Leaf)) { throw "No Blueprint file at $BlueprintPath. Nothing was built." }
+    if ((Get-PEBlueprintFingerprint -Path $BlueprintPath) -cne $list.Source.Fingerprint)
+    {
+        throw 'The Blueprint has changed since the list was approved (its fingerprint is not the one in the list). Compare and approve again. Nothing was built.'
+    }
+}
+
 # G1, G7: both exports, before anything else is read or written.
 $touchedTypes = @($list.Items | ForEach-Object { [string]$_.ResourceType } | Sort-Object -Unique)
-foreach ($side in @(@{ Name = "source ($listSource)"; Path = $SourceExportPath; Pinned = $list.Source }, @{ Name = "target ($($list.Tenant))"; Path = $TargetExportPath; Pinned = $list.Target }))
+$sides = @(@{ Name = "target ($($list.Tenant))"; Path = $TargetExportPath; Pinned = $list.Target })
+if (-not $fromBlueprint) { $sides = @(@{ Name = "source ($listSource)"; Path = $SourceExportPath; Pinned = $list.Source }) + $sides }
+foreach ($side in $sides)
 {
     if (-not (Test-Path -LiteralPath (Join-Path $side.Path 'export.ps1'))) { throw "No export.ps1 in the $($side.Name) export folder $($side.Path)." }
     $check = Test-PEExportComplete -Path $side.Path
@@ -116,7 +133,8 @@ if (-not $NoCompile -and -not ($ApplicationId -and $CertificateThumbprint -and $
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-approved-' + [guid]::NewGuid().ToString('N'))
 try
 {
-    $built = New-PEApprovedConfig -List $list -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath `
+    $sourceArguments = if ($fromBlueprint) { @{ BlueprintPath = $BlueprintPath; TokenMap = $TokenMap } } else { @{ SourceExportPath = $SourceExportPath } }
+    $built = New-PEApprovedConfig -List $list @sourceArguments -TargetExportPath $TargetExportPath `
         -TargetTenantDomain $TargetTenantDomain -SourceTenantDomain $SourceTenantDomain -DataRoot $work -CompleteWorkload $CompleteWorkload -WarningAction SilentlyContinue
 }
 finally

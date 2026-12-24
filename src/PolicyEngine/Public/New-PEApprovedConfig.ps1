@@ -16,6 +16,8 @@ function New-PEApprovedConfig
       NotGenerated      the engine refused to plan or generate it (its message is the Reason)
     ('Applied' and 'Failed' are decided later, by the LCM.) Nothing outside the list is ever planned. Configurations are ordered for applying:
     all Changes (types in dependency order from Sort-PERevertEntry), then all Removals.
+    With -BlueprintPath instead of -SourceExportPath the source is the Blueprint, filled with -TokenMap: what the drift report counts as
+    drift against it is what can be applied. An item the tenant has no token value for, and an extra that is only information, are Skipped.
     Returns [pscustomobject]@{ Items; Configs }. Items has one row per approved item in the order of the list:
     Action, ResourceType, Key, Outcome, Reason, ResourceId, ConfigurationName (the configuration that holds it, for ToApply). Configs: @{ ResourceType; Phase = Changes|Removals; ConfigurationName
     (PE_<Type>_<Phase>); Text; ItemCount }.
@@ -28,8 +30,11 @@ function New-PEApprovedConfig
         [Parameter(Mandatory)]
         [object]$List,
 
-        [Parameter(Mandatory)]
-        [string]$SourceExportPath,
+        [string]$SourceExportPath = '',
+
+        # Instead of a source export: blueprint\Blueprint.json and the target tenant's token values (Get-PETokenMap).
+        [string]$BlueprintPath = '',
+        [System.Collections.IDictionary]$TokenMap = @{},
 
         [Parameter(Mandatory)]
         [string]$TargetExportPath,
@@ -54,16 +59,31 @@ function New-PEApprovedConfig
                 [pscustomobject]@{ Kind = 'PropertyExcluded'; Tenant = 'target'; ResourceType = [string]$item.ResourceType; Key = [string]$item.Key; Property = [string]$property }
             }
         })
-    $comparison = Invoke-PEExportComparison -SourceExportPath $SourceExportPath -TargetExportPath $TargetExportPath -TargetTenantDomain $TargetTenantDomain -SourceTenantDomain $SourceTenantDomain `
+    $useBlueprint = [bool]$BlueprintPath
+    if ($useBlueprint -eq [bool]$SourceExportPath) { throw 'Give -SourceExportPath or -BlueprintPath.' }
+    $sourceArguments = @{ SourceExportPath = $SourceExportPath; SourceTenantDomain = $SourceTenantDomain }
+    $unresolved = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($useBlueprint)
+    {
+        $loaded = Get-PEBlueprintState -Path $BlueprintPath -Map $TokenMap
+        foreach ($entry in $loaded.Unresolved) { $unresolved["$($entry.ResourceType)|$($entry.Key)"] = "this tenant has no value for {{$($entry.Token)}} (the Values table of its config)" }
+        $sourceArguments = @{ SourceState = $loaded.State; SourceTenantDomain = 'blueprint.invalid' }
+    }
+    $sourceName = if ($useBlueprint) { 'the Blueprint' } else { 'PreProd' }
+    $comparison = Invoke-PEExportComparison @sourceArguments -TargetExportPath $TargetExportPath -TargetTenantDomain $TargetTenantDomain `
         -DataRoot $DataRoot -CompleteWorkload $CompleteWorkload -Decision $decisions -WarningAction SilentlyContinue
     $state = $comparison.Check.State
     $blueprint = $comparison.Blueprint
+
+    # What the Blueprint lists: a noise rule never hides drift of such an item (the drift report does the same).
+    $listed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($useBlueprint) { foreach ($record in @($blueprint.Records)) { [void]$listed.Add("$($record.ResourceType)|$($record.Key)") } }
 
     # What Dev is like now: open findings by (type, key), the keys Dev has, the types the comparison did not look at.
     $comparer = [System.StringComparer]::OrdinalIgnoreCase
     $findingsByKey = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new($comparer)
     $notCompared = [System.Collections.Generic.Dictionary[string, string]]::new($comparer)
-    foreach ($finding in @($comparison.Findings | Where-Object { $_.State -eq 'Open' }))
+    foreach ($finding in @($comparison.Findings | Where-Object { $_.State -eq 'Open' -or ($_.State -eq 'Suppressed' -and $listed.Contains("$($_.ResourceType)|$($_.Key)")) }))
     {
         if ([string]::IsNullOrEmpty([string]$finding.Key))
         {
@@ -76,7 +96,7 @@ function New-PEApprovedConfig
     }
     # A finding a noise rule suppressed is an expected difference between the tenants: an approved item for it is not applied.
     $suppressedByKey = [System.Collections.Generic.Dictionary[string, string]]::new($comparer)
-    foreach ($finding in @($comparison.Findings | Where-Object { $_.State -eq 'Suppressed' -and -not [string]::IsNullOrEmpty([string]$_.Key) }))
+    foreach ($finding in @($comparison.Findings | Where-Object { $_.State -eq 'Suppressed' -and -not [string]::IsNullOrEmpty([string]$_.Key) -and -not $listed.Contains("$($_.ResourceType)|$($_.Key)") }))
     {
         $suppressedByKey["$($finding.ResourceType)|$($finding.Key)"] = "suppressed as an expected difference between the tenants ($($finding.RuleId): $($finding.Reason))"
     }
@@ -84,6 +104,14 @@ function New-PEApprovedConfig
     foreach ($record in @($state.Records)) { [void]$inDev.Add("$($record.ResourceType)|$($record.Key)") }
     $managedTypes = [System.Collections.Generic.HashSet[string]]::new($comparer)
     foreach ($record in @($blueprint.Records)) { [void]$managedTypes.Add([string]$record.ResourceType) }
+    # Against a Blueprint an extra is removed only in a security area it has items of, or in a type it says must be empty.
+    $unread = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($useBlueprint)
+    {
+        foreach ($type in @($managedTypes)) { if (-not (Test-PEBlueprintExclusive -ResourceType $type)) { [void]$managedTypes.Remove($type) } }
+        foreach ($type in @($loaded.State.Meta.MustBeEmpty)) { [void]$managedTypes.Add([string]$type) }
+        foreach ($entry in @($comparison.TargetNotChecked | Where-Object { $null -ne $_ })) { $unread[[string]$entry.ResourceType] = "the export did not read it: $($entry.Reason)" }
+    }
 
     $rows = [System.Collections.Generic.List[object]]::new()
     $toApply = [System.Collections.Generic.List[object]]::new()
@@ -100,7 +128,15 @@ function New-PEApprovedConfig
         $skip = { param ($why) $row.Outcome = 'Skipped'; $row.Reason = $why }
         $wanted = @{ Create = 'Missing'; Update = 'Changed'; Remove = 'TargetOnly' }[$row.Action]
 
-        if ($found.Count -gt 1)
+        if ($unresolved.ContainsKey($id))
+        {
+            & $skip $unresolved[$id]
+        }
+        elseif ($row.Action -eq 'Create' -and $unread.ContainsKey($row.ResourceType))
+        {
+            & $skip "type '$($row.ResourceType)' was not compared: $($unread[$row.ResourceType])"
+        }
+        elseif ($found.Count -gt 1)
         {
             & $skip "the key matches $($found.Count) findings ($((@($found.Kind) | Sort-Object -Unique) -join ', ')); it cannot be told apart"
         }
@@ -110,12 +146,13 @@ function New-PEApprovedConfig
             if ($finding.Kind -eq $wanted)
             {
                 if (-not [string]::IsNullOrEmpty([string]$finding.Hint)) { & $skip ([string]$finding.Hint) }
+                elseif ($wanted -eq 'TargetOnly' -and $useBlueprint -and (-not $managedTypes.Contains($row.ResourceType) -or ($row.ResourceType -eq 'AADRoleDefinition' -and [string]$finding.TargetRecord.Properties.IsBuiltIn -eq 'True'))) { & $skip 'it is not in the Blueprint, and extras of this kind are information: they are not removed' }
                 elseif ($wanted -eq 'TargetOnly' -and -not $managedTypes.Contains($row.ResourceType)) { & $skip "type '$($row.ResourceType)' has no records in PreProd's export, so nothing says Dev should not have these" }
                 else { $row.Outcome = 'ToApply'; $toApply.Add([pscustomobject]@{ Row = $row; Finding = $finding; Action = $row.Action }) }
             }
-            elseif ($row.Action -eq 'Create' -and $finding.Kind -eq 'Changed') { & $skip 'it exists in Dev but differs from PreProd; approve an Update instead' }
+            elseif ($row.Action -eq 'Create' -and $finding.Kind -eq 'Changed') { & $skip "it exists in Dev but differs from $sourceName; approve an Update instead" }
             elseif ($row.Action -eq 'Update' -and $finding.Kind -eq 'Missing') { & $skip 'it no longer exists in Dev, so there is nothing to update; approve a Create instead' }
-            elseif ($row.Action -eq 'Remove' -and $finding.Kind -eq 'Changed') { & $skip 'PreProd has it too, so it is not removed' }
+            elseif ($row.Action -eq 'Remove' -and $finding.Kind -eq 'Changed') { & $skip "$sourceName has it too, so it is not removed" }
             else { & $skip "the comparison now says $($finding.Kind): $($finding.Hint)" }
         }
         elseif ($suppressedByKey.ContainsKey($id))
@@ -128,17 +165,18 @@ function New-PEApprovedConfig
         }
         elseif ($row.Action -eq 'Remove')
         {
-            if ($present) { & $skip 'PreProd has it too, so it is not removed' }
+            if ($present -and $useBlueprint -and -not $listed.Contains($id)) { & $skip 'it is not in the Blueprint, and extras of this kind are information: they are not removed' }
+            elseif ($present) { & $skip "$sourceName has it too, so it is not removed" }
             else { $row.Outcome = 'NoActionRequired'; $row.Reason = 'already gone from Dev' }
         }
         elseif ($present)
         {
             $row.Outcome = 'NoActionRequired'
-            $row.Reason = if ($row.Action -eq 'Create') { 'exists in Dev and matches PreProd' } else { 'Dev already matches PreProd' }
+            $row.Reason = if ($row.Action -eq 'Create') { "exists in Dev and matches $sourceName" } else { "Dev already matches $sourceName" }
         }
         else
         {
-            & $skip 'it is in neither export (Dev does not have it and PreProd does not either)'
+            & $skip "it is in neither export (Dev does not have it and $sourceName does not either)"
         }
     }
 

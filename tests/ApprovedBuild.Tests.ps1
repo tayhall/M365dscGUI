@@ -153,3 +153,113 @@ Describe 'tools\Invoke-PEApprovedBuild.ps1 output' -Tag 'Slow' {
         $summary.Totals.Skipped | Should -Be 1
     }
 }
+
+Describe 'tools\Invoke-PEApprovedBuild.ps1 from a Blueprint' {
+    BeforeAll {
+    $script:Log = Get-Content (Join-Path $PSScriptRoot 'fixtures\export-log-filtered-single.txt') -Raw
+    $script:Pin = InModuleScope PolicyEngine { Get-PEPinnedVersion -Name Microsoft365DSC }
+    $script:Prod = Get-PETokenMap -Config @{ TenantDomain = 'contoso.onmicrosoft.com'; Values = @{ BreakGlass = 'bg@contoso.onmicrosoft.com' } }
+    $script:Dev = Get-PETokenMap -Config @{ TenantDomain = 'fabrikam.onmicrosoft.com'; Values = @{ BreakGlass = 'emergency@fabrikam.onmicrosoft.com' } }
+
+    function New-Block ([string]$Type, [string]$Name, [string]$Body = '')
+    {
+        @"
+        $Type "$Type-$([guid]::NewGuid().ToString('N'))"
+        {
+            ApplicationId         = `$ConfigurationData.NonNodeData.ApplicationId;
+            CertificateThumbprint = `$ConfigurationData.NonNodeData.CertificateThumbprint;
+            DisplayName           = "$Name";
+            Ensure                = "Present";
+            $Body
+            TenantId              = `$ConfigurationData.NonNodeData.TenantId;
+        }
+"@
+    }
+    function New-Export ([string[]]$Block)
+    {
+        $folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $text = @"
+# Generated with Microsoft365DSC version $Pin
+param (
+)
+
+Configuration Entra
+{
+    param (
+    )
+
+    `$OrganizationName = `$ConfigurationData.NonNodeData.OrganizationName
+
+    Import-DscResource -ModuleName 'Microsoft365DSC' -ModuleVersion '$Pin'
+
+    Node localhost
+    {
+$($Block -join "`n")
+    }
+}
+
+Entra -ConfigurationData .\ConfigurationData.psd1
+"@
+        Set-Content -LiteralPath (Join-Path $folder 'export.ps1') -Value $text -Encoding utf8
+        Set-Content -LiteralPath (Join-Path $folder 'export.log') -Value $Log -Encoding utf8
+        $folder
+    }
+
+    function New-Policy ([string]$Name, [string]$State = 'enabled', [string]$User = 'bg@contoso.onmicrosoft.com')
+    {
+        New-Block 'AADConditionalAccessPolicy' $Name "State = `"$State`"; ExcludeUsers = @(`"$User`");"
+    }
+    function New-Group ([string]$Name) { New-Block 'AADGroup' $Name "MailNickname = `"$Name`"; SecurityEnabled = `$True; MailEnabled = `$False;" }
+
+    function New-BlueprintFile ([string[]]$Block, [string[]]$MustBeEmpty = @())
+    {
+        $file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
+        $prod = New-PEStateFromExport -Path (New-Export -Block $Block) -TenantId 'contoso.onmicrosoft.com'
+        $records = @(Select-PEBlueprintRecord -Record $prod.Records -Include '*' | ForEach-Object { ConvertTo-PEToken -Record $_ -Map $script:Prod })
+        Save-PEBlueprintFile -Path $file -Record $records -MustBeEmpty $MustBeEmpty -SourceTenant 'Prod' -SavedBy 'Test'
+        $file
+    }
+    function New-BlueprintList ([string]$File, [object[]]$Item, [string]$TargetExport)
+    {
+        New-PEApprovedList -Tenant 'dev' -SourceTenant 'blueprint' -ApprovedBy 'andrew' -ModuleVersion $script:Pin -Item $Item `
+            -Source @{ Run = '0'; ExportedAt = '2026-11-03T10:00:00Z'; Fingerprint = (Get-PEBlueprintFingerprint -Path $File) } `
+            -Target @{ Run = '2'; ExportedAt = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); Fingerprint = (Get-PEExportFingerprint -Path $TargetExport) }
+    }
+    function Approve ($Action, $Type, $Key) { @{ Action = $Action; ResourceType = $Type; Key = $Key; ExcludedProperties = @() } }
+    function New-BlueprintWorld
+    {
+        $file = New-BlueprintFile -Block (New-Group 'G')
+        $export = New-Export -Block (New-Group 'Other')
+        $listPath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '-list.json')
+        Save-PEApprovedList -List (New-BlueprintList $file (Approve Create AADGroup G) $export) -Path $listPath
+        [pscustomobject]@{ File = $file; Export = $export; ListPath = $listPath; Out = (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) }
+    }
+    function Invoke-FromBlueprint ($World)
+    {
+        & $script:Tool -ListPath $World.ListPath -BlueprintPath $World.File -TokenMap $script:Dev -TargetExportPath $World.Export `
+            -TargetTenantDomain 'fabrikam.onmicrosoft.com' -OutputPath $World.Out -ExpectedSourceTenant 'blueprint' -NoCompile 6>$null 3>$null
+    }
+    }
+
+    It 'builds from the Blueprint and records it as the source' {
+        $w = New-BlueprintWorld
+        $null = Invoke-FromBlueprint $w
+        $summary = Get-Content (Join-Path $w.Out 'summary.json') -Raw | ConvertFrom-Json
+        $summary.SourceTenant | Should -Be 'blueprint'
+        $summary.Totals.ToApply | Should -Be 1
+    }
+
+    It 'refuses a list whose Blueprint fingerprint no longer matches' {
+        $w = New-BlueprintWorld
+        Add-Content -LiteralPath $w.File -Value ' '
+        { Invoke-FromBlueprint $w } | Should -Throw '*Blueprint*changed*'
+        Test-Path -LiteralPath (Join-Path $w.Out 'summary.json') | Should -BeFalse
+    }
+
+    It 'refuses a Blueprint list built against an export, and the other way round' {
+        $w = New-BlueprintWorld
+        { & $script:Tool -ListPath $w.ListPath -SourceExportPath $w.Export -TargetExportPath $w.Export -TargetTenantDomain 'fabrikam.onmicrosoft.com' -OutputPath $w.Out -NoCompile } |
+            Should -Throw '*-BlueprintPath*'
+    }
+}

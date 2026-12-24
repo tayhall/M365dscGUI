@@ -18,7 +18,8 @@ function Test-PEPolicyExclusionPresent
     )
 
     $bag = Get-PEPropertyBag -Record $Policy
-    $excludes = @($bag.get_Keys() | Where-Object { $_ -like 'Exclude*' -and $_ -ne 'ExcludeApplications' -and @($bag[$_] | Where-Object { $_ }).Count })
+    # Only exclusions of people: locations, platforms, applications and workload identities leave every person covered.
+    $excludes = @('ExcludeUsers', 'ExcludeGroups', 'ExcludeRoles', 'ExcludeGuestOrExternalUserTypes', 'ExcludeExternalTenantsMembers' | Where-Object { @($bag[$_] | Where-Object { $_ }).Count })
     if ($excludes.Count -eq 0) { return $true }
 
     $users = @($bag['ExcludeUsers'] | Where-Object { $_ -and $_ -ne 'GuestsOrExternalUsers' })

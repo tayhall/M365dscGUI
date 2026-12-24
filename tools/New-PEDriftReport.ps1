@@ -101,7 +101,7 @@ try
     $source = if ($useBlueprint)
     {
         @{ Run = '0'; ExportedAt = [string]$comparison.SourceState.Meta.ExportedAt
-            Fingerprint = $(if (Test-Path -LiteralPath $BlueprintPath) { Get-PEBlueprintFingerprint -Path $BlueprintPath } else { '0' * 64 }) }
+            Fingerprint = $(if (Test-Path -LiteralPath $BlueprintPath) { Get-PEBlueprintFingerprint -Path $BlueprintPath -TokenMap $ConfigValues } else { '0' * 64 }) }
     }
     else { @{ Run = $SourceRun; ExportedAt = [string]$comparison.SourceState.Meta.ExportedAt; Fingerprint = (Get-PEExportFingerprint -Path $SourceExportPath) } }
     $target = @{ Run = $TargetRun; ExportedAt = [string]$targetState.Meta.ExportedAt; Fingerprint = (Get-PEExportFingerprint -Path $TargetExportPath) }

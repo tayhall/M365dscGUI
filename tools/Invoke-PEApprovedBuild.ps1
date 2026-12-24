@@ -85,9 +85,9 @@ if (-not $fromBlueprint -and ($BlueprintPath -or -not $SourceExportPath)) { thro
 if ($fromBlueprint)
 {
     if (-not (Test-Path -LiteralPath $BlueprintPath -PathType Leaf)) { throw "No Blueprint file at $BlueprintPath. Nothing was built." }
-    if ((Get-PEBlueprintFingerprint -Path $BlueprintPath) -cne $list.Source.Fingerprint)
+    if ((Get-PEBlueprintFingerprint -Path $BlueprintPath -TokenMap $TokenMap) -cne $list.Source.Fingerprint)
     {
-        throw 'The Blueprint has changed since the list was approved (its fingerprint is not the one in the list). Compare and approve again. Nothing was built.'
+        throw "The Blueprint, or this tenant's values for it (the Values table of its config), changed since the list was approved. Compare and approve again. Nothing was built."
     }
 }
 
@@ -180,7 +180,12 @@ $totals = [ordered]@{
 'Approved items:'
 $lines | ForEach-Object { "  $_" }
 'Outcomes: ToApply {0}, NoActionRequired {1}, Skipped {2}, NotGenerated {3} (of {4} approved items)' -f $totals.ToApply, $totals.NoActionRequired, $totals.Skipped, $totals.NotGenerated, $totals.Items
-foreach ($row in @($built.Items | Where-Object { $_.Outcome -in 'Skipped', 'NotGenerated' -or ($_.Outcome -eq 'ToApply' -and $_.Reason) })) { "  $($row.Outcome): $($row.Action) $($row.ResourceType) '$($row.Key)': $($row.Reason)" }
+# Names and reasons come from the tenant: they are made harmless for the pipeline log.
+$protect = Join-Path $PSScriptRoot '..\pipelines\scripts\Protect-LogText.ps1'
+foreach ($row in @($built.Items | Where-Object { $_.Outcome -in 'Skipped', 'NotGenerated' -or ($_.Outcome -eq 'ToApply' -and $_.Reason) }))
+{
+    "  $($row.Outcome): $($row.Action) $($row.ResourceType) '$(& $protect -Text ([string]$row.Key) -SingleLine)': $(& $protect -Text ([string]$row.Reason) -SingleLine)"
+}
 
 if (-not $NoCompile -and $names.Count -gt 0)
 {

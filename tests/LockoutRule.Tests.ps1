@@ -32,6 +32,9 @@ Describe 'Test-PEPolicyExclusionPresent' {
     It 'is true when nothing is excluded' {
         Test-Excluded @{ State = 'enabled'; ExcludeUsers = @() } @($Users) | Should -BeTrue
     }
+    It 'does not treat <_> as an excluded identity' -ForEach 'ExcludeLocations', 'ExcludePlatforms', 'ExcludeServicePrincipals', 'ExcludeApplications' {
+        Test-Excluded @{ $_ = @('something') } @($Users) | Should -BeTrue
+    }
     It 'does not count a keyword or a role as somebody who can still sign in' {
         Test-Excluded @{ ExcludeUsers = @('GuestsOrExternalUsers') } @($Users) | Should -BeFalse
         Test-Excluded @{ ExcludeRoles = @('Global Administrator') } @($Users) | Should -BeFalse

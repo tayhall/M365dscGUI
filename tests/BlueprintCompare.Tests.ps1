@@ -316,4 +316,13 @@ Describe 'New-PEDriftReport.ps1 with a Blueprint' {
             $payload.Candidates[0].Tenant.DisplayName | Should -Be 'Global-x'
         }
     }
+
+    It 'does not offer to remove anything of a type that has an item whose name the tenant cannot fill in' {
+        $map = Get-PETokenMap -Config @{ TenantDomain = 'fabrikam.onmicrosoft.com' }
+        $d = Compare-WithBlueprint -Blueprint (New-Policy 'bg@contoso.onmicrosoft.com') -Tenant (New-Policy 'emergency@fabrikam.onmicrosoft.com') -Map $map
+        $extra = @($d.Items | Where-Object Kind -EQ 'TargetOnly')
+        $extra.Count | Should -Be 1
+        $extra[0].Approvable | Should -BeFalse
+        $extra[0].Reason | Should -BeLike '*BreakGlass*'
+    }
 }

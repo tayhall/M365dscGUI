@@ -218,11 +218,18 @@ function Read-PEBlueprintFile
 
 function Get-PEBlueprintFingerprint
 {
-    <# .SYNOPSIS SHA-256 (64 lowercase hex) of the file's text with LF line endings, so a checkout's line endings do not matter. #>
+    <#
+    .SYNOPSIS
+    SHA-256 (64 lowercase hex) of the file's text with LF line endings, so a checkout's line endings do not matter. With -TokenMap
+    (Get-PETokenMap) the tenant's values are part of it: what is approved is the file as filled in for that tenant.
+    #>
     [CmdletBinding()]
     [OutputType([string])]
-    param ([Parameter(Mandatory)] [string]$Path)
+    param ([Parameter(Mandatory)] [string]$Path, [System.Collections.IDictionary]$TokenMap = @{})
 
     $text = [IO.File]::ReadAllText($Path) -replace "`r`n", "`n"
+    $names = [string[]]@($TokenMap.get_Keys())
+    [Array]::Sort($names, [System.StringComparer]::Ordinal)
+    foreach ($name in $names) { $text += "`n$name=$($TokenMap[$name])" }
     [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($text))).ToLowerInvariant()
 }

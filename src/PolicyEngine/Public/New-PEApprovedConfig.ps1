@@ -68,6 +68,7 @@ function New-PEApprovedConfig
         $loaded = Get-PEBlueprintState -Path $BlueprintPath -Map $TokenMap
         foreach ($entry in $loaded.Unresolved) { $unresolved["$($entry.ResourceType)|$($entry.Key)"] = "this tenant has no value for {{$($entry.Token)}} (the Values table of its config)" }
         $sourceArguments = @{ SourceState = $loaded.State; SourceTenantDomain = 'blueprint.invalid' }
+        $unnamed = Get-PEBlueprintUnnamedType -Unresolved $loaded.Unresolved
     }
     $sourceName = if ($useBlueprint) { 'the Blueprint' } else { 'PreProd' }
     $comparison = Invoke-PEExportComparison @sourceArguments -TargetExportPath $TargetExportPath -TargetTenantDomain $TargetTenantDomain `
@@ -132,6 +133,10 @@ function New-PEApprovedConfig
         {
             & $skip $unresolved[$id]
         }
+        elseif ($useBlueprint -and $row.Action -eq 'Remove' -and $unnamed.ContainsKey($row.ResourceType))
+        {
+            & $skip $unnamed[$row.ResourceType]
+        }
         elseif ($row.Action -eq 'Create' -and $unread.ContainsKey($row.ResourceType))
         {
             & $skip "type '$($row.ResourceType)' was not compared: $($unread[$row.ResourceType])"
@@ -185,7 +190,9 @@ function New-PEApprovedConfig
     $policies = @($toApply | Where-Object { $_.Action -ne 'Remove' -and $_.Row.ResourceType -eq 'AADConditionalAccessPolicy' })
     if ($policies.Count)
     {
-        $raw = @((New-PERawExport -Path (Resolve-Path -LiteralPath $TargetExportPath).ProviderPath -TenantId $TargetTenantDomain -AllowMissingLog -WarningAction SilentlyContinue).Records)
+        $export = New-PERawExport -Path (Resolve-Path -LiteralPath $TargetExportPath).ProviderPath -TenantId $TargetTenantDomain -AllowMissingLog -WarningAction SilentlyContinue
+        $raw = @($export.Records)
+        $partly = @($export.NotChecked | ForEach-Object { [string]$_.ResourceType })
         foreach ($entry in $policies)
         {
             $finding = $entry.Finding
@@ -200,13 +207,24 @@ function New-PEApprovedConfig
                 foreach ($name in $kept) { $effective[$name] = $theirs[$name] }
             }
             if ([string]$effective['State'] -ne 'enabled' -or (Test-PEPolicyExclusionPresent -Policy ([pscustomobject]@{ Properties = $effective }) -RawRecord $raw)) { continue }
+            $unreadable = @(@{ Property = 'ExcludeGroups'; Type = 'AADGroup' }, @{ Property = 'ExcludeUsers'; Type = 'AADUser' } | Where-Object { @($effective[$_.Property] | Where-Object { $_ }).Count -and $partly -contains $_.Type } | ForEach-Object { $_.Type })
+            $why = ''
+            if ($unreadable.Count) { $why = "whether anybody is excluded cannot be told: $($unreadable -join ', ') was not read completely by the export; export the tenant again" }
+            # Writing it as report-only would switch off a policy that is in force: left as it is instead.
+            elseif ($entry.Action -eq 'Update' -and [string](Get-PEPropertyBag -Record $finding.TargetRecord)['State'] -eq 'enabled') { $why = 'it is enforced now, and the update would enforce it with nobody excluded in this tenant; add an excluded user or group member and approve again' }
+            if ($why)
+            {
+                $entry.Row.Outcome = 'Skipped'
+                $entry.Row.Reason = $why
+                [void]$toApply.Remove($entry)
+                continue
+            }
             $records = @($finding.BlueprintRecord) + @($blueprint.Records | Where-Object { "$($_.ResourceType)|$($_.Key)" -eq "$($entry.Row.ResourceType)|$($entry.Row.Key)" })
             foreach ($record in $records)
             {
                 if ($record.Properties -is [System.Collections.IDictionary]) { $record.Properties['State'] = 'enabledForReportingButNotEnforced' }
                 else { $record.Properties | Add-Member -NotePropertyName State -NotePropertyValue 'enabledForReportingButNotEnforced' -Force }
             }
-            if ($kept -contains 'State') { $finding.ExcludedDifferences = @($finding.ExcludedDifferences | Where-Object { $_.Property -ne 'State' }) }
             $entry.Row.Reason = 'created as report-only: nobody is excluded in this tenant yet'
         }
     }

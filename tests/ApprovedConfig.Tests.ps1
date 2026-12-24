@@ -218,7 +218,7 @@ Entra -ConfigurationData .\ConfigurationData.psd1
     function New-BlueprintList ([string]$File, [object[]]$Item, [string]$TargetExport)
     {
         New-PEApprovedList -Tenant 'dev' -SourceTenant 'blueprint' -ApprovedBy 'andrew' -ModuleVersion $script:Pin -Item $Item `
-            -Source @{ Run = '0'; ExportedAt = '2026-11-03T10:00:00Z'; Fingerprint = (Get-PEBlueprintFingerprint -Path $File) } `
+            -Source @{ Run = '0'; ExportedAt = '2026-11-03T10:00:00Z'; Fingerprint = (Get-PEBlueprintFingerprint -Path $File -TokenMap $script:Dev) } `
             -Target @{ Run = '2'; ExportedAt = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); Fingerprint = (Get-PEExportFingerprint -Path $TargetExport) }
     }
     function Approve ($Action, $Type, $Key) { @{ Action = $Action; ResourceType = $Type; Key = $Key; ExcludedProperties = @() } }
@@ -286,10 +286,44 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         $r.Configs[0].Text | Should -Match "State\s*=\s*'disabled'"
     }
 
-    It 'applies the lockout rule to an Update that keeps the tenant''s State' {
+    It 'keeps a disabled policy disabled when the Update keeps the tenant''s State' {
         $item = @{ Action = 'Update'; ResourceType = 'AADConditionalAccessPolicy'; Key = 'P'; ExcludedProperties = @('State') }
-        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'nobody@fabrikam.onmicrosoft.com'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @($item)
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -State 'disabled' -User 'nobody@fabrikam.onmicrosoft.com'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @($item)
+        $r.Items[0].Outcome | Should -Be 'ToApply'
+        $r.Configs[0].Text | Should -Match "State\s*=\s*'disabled'"
+    }
+
+    It 'does not switch off a policy that is enforced now: the Update is skipped' {
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -User 'nobody@fabrikam.onmicrosoft.com'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @(Approve Update AADConditionalAccessPolicy P)
+        $r.Items[0].Outcome | Should -Be 'Skipped'
+        $r.Items[0].Reason | Should -BeLike '*enforced now*'
+        @($r.Configs).Count | Should -Be 0
+    }
+
+    It 'updates a policy that is not enforced now as report-only' {
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'P') -Tenant (New-Policy 'P' -State 'disabled' -User 'nobody@fabrikam.onmicrosoft.com'), (New-Block 'AADUser' 'x' 'UserPrincipalName = "x@fabrikam.onmicrosoft.com";') -Item @(Approve Update AADConditionalAccessPolicy P)
+        $r.Items[0].Outcome | Should -Be 'ToApply'
         $r.Configs[0].Text | Should -Match "State\s*=\s*'enabledForReportingButNotEnforced'"
     }
-}
 
+    It 'skips rather than downgrades when the export did not read the groups completely' {
+        $policy = New-Block 'AADConditionalAccessPolicy' 'P' 'State = "enabled"; ExcludeGroups = @("Exempt");'
+        $file = New-BlueprintFile -Block $policy, (New-Group 'Exempt')
+        $export = New-Export -Block (New-Group 'Other'), (New-Policy 'Z')
+        $cross = [string][char]0x274C
+        Set-Content -LiteralPath (Join-Path $export 'export.log') -Encoding utf8 -Value "[1/1] Extracting [AADGroup] using {CertificateThumbprint}...`n    |---[1/1] x$cross`n    An error occurred while exporting resource {AADGroup}: Access denied.`n"
+        $r = New-PEApprovedConfig -List (New-BlueprintList $file @(Approve Create AADConditionalAccessPolicy P) $export) -BlueprintPath $file -TokenMap $script:Dev -TargetExportPath $export `
+            -TargetTenantDomain 'fabrikam.onmicrosoft.com' -DataRoot (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) -CompleteWorkload 'AAD' -WarningAction SilentlyContinue
+        $r.Items[0].Outcome | Should -Be 'Skipped'
+        $r.Items[0].Reason | Should -BeLike '*AADGroup*export*'
+    }
+
+    It 'does not remove anything of a type that has an item whose name this tenant cannot fill in' {
+        $map = Get-PETokenMap -Config @{ TenantDomain = 'fabrikam.onmicrosoft.com' }
+        $r = Get-FromBlueprint -Blueprint (New-Policy 'bg@contoso.onmicrosoft.com') -Tenant (New-Policy 'emergency@fabrikam.onmicrosoft.com') -Map $map `
+            -Item @(Approve Remove AADConditionalAccessPolicy 'emergency@fabrikam.onmicrosoft.com')
+        $r.Items[0].Outcome | Should -Be 'Skipped'
+        $r.Items[0].Reason | Should -BeLike '*BreakGlass*'
+        @($r.Configs).Count | Should -Be 0
+    }
+}

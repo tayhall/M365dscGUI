@@ -27,6 +27,25 @@ function Get-PEBlueprintState
     [pscustomobject]@{ State = (New-PEState -Records $records.ToArray() -NotChecked @() -Meta $file.Meta); Unresolved = $unresolved.ToArray() }
 }
 
+function Get-PEBlueprintUnnamedType
+{
+    <#
+    .SYNOPSIS
+    Types with a Blueprint item whose NAME the tenant cannot fill in (@{ <type> = <reason> }). Which of the tenant's objects stands for
+    it cannot be known, so nothing of such a type may be removed.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Generic.Dictionary[string, string]])]
+    param ([AllowNull()] [AllowEmptyCollection()] [object[]]$Unresolved = @())
+
+    $types = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in @($Unresolved | Where-Object { $null -ne $_ -and [string]$_.Key -match '\{\{' }))
+    {
+        $types[[string]$item.ResourceType] = "the Blueprint item '$($item.Key)' cannot be named here (no value for {{$($item.Token)}}), so this may be it"
+    }
+    $types
+}
+
 function Test-PEBlueprintExclusive
 {
     <# .SYNOPSIS Whether a resource type is in an exclusive area (Data\BlueprintAreas.psd1). #>

@@ -111,6 +111,8 @@ function Get-PEDriftReportData
         }
     }
 
+    $unnamed = Get-PEBlueprintUnnamedType -Unresolved $Unresolved
+
     # Pass 1: one entry per open finding; the cheap rules decide some of them, the rest wait for the engine.
     $entries = [System.Collections.Generic.List[object]]::new()
     $recordCountOfType = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -164,6 +166,10 @@ function Get-PEDriftReportData
         elseif ([string]::IsNullOrEmpty($key))
         {
             $reason = "$kind finding without a key"
+        }
+        elseif ($kind -eq 'TargetOnly' -and $unnamed.ContainsKey([string]$finding.ResourceType))
+        {
+            $reason = $unnamed[[string]$finding.ResourceType]
         }
         elseif ($kind -eq 'TargetOnly' -and -not $managedTypes.Contains([string]$finding.ResourceType))
         {

@@ -223,7 +223,7 @@ Entra -ConfigurationData .\ConfigurationData.psd1
     function New-BlueprintList ([string]$File, [object[]]$Item, [string]$TargetExport)
     {
         New-PEApprovedList -Tenant 'dev' -SourceTenant 'blueprint' -ApprovedBy 'andrew' -ModuleVersion $script:Pin -Item $Item `
-            -Source @{ Run = '0'; ExportedAt = '2026-11-03T10:00:00Z'; Fingerprint = (Get-PEBlueprintFingerprint -Path $File) } `
+            -Source @{ Run = '0'; ExportedAt = '2026-11-03T10:00:00Z'; Fingerprint = (Get-PEBlueprintFingerprint -Path $File -TokenMap $script:Dev) } `
             -Target @{ Run = '2'; ExportedAt = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); Fingerprint = (Get-PEExportFingerprint -Path $TargetExport) }
     }
     function Approve ($Action, $Type, $Key) { @{ Action = $Action; ResourceType = $Type; Key = $Key; ExcludedProperties = @() } }
@@ -235,9 +235,9 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         Save-PEApprovedList -List (New-BlueprintList $file (Approve Create AADGroup G) $export) -Path $listPath
         [pscustomobject]@{ File = $file; Export = $export; ListPath = $listPath; Out = (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) }
     }
-    function Invoke-FromBlueprint ($World)
+    function Invoke-FromBlueprint ($World, $Map)
     {
-        & $script:Tool -ListPath $World.ListPath -BlueprintPath $World.File -TokenMap $script:Dev -TargetExportPath $World.Export `
+        & $script:Tool -ListPath $World.ListPath -BlueprintPath $World.File -TokenMap $(if ($Map) { $Map } else { $script:Dev }) -TargetExportPath $World.Export `
             -TargetTenantDomain 'fabrikam.onmicrosoft.com' -OutputPath $World.Out -ExpectedSourceTenant 'blueprint' -NoCompile 6>$null 3>$null
     }
     }
@@ -253,7 +253,7 @@ Entra -ConfigurationData .\ConfigurationData.psd1
     It 'refuses a list whose Blueprint fingerprint no longer matches' {
         $w = New-BlueprintWorld
         Add-Content -LiteralPath $w.File -Value ' '
-        { Invoke-FromBlueprint $w } | Should -Throw '*Blueprint*changed*'
+        { Invoke-FromBlueprint $w } | Should -Throw '*Blueprint*changed since*'
         Test-Path -LiteralPath (Join-Path $w.Out 'summary.json') | Should -BeFalse
     }
 
@@ -261,5 +261,21 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         $w = New-BlueprintWorld
         { & $script:Tool -ListPath $w.ListPath -SourceExportPath $w.Export -TargetExportPath $w.Export -TargetTenantDomain 'fabrikam.onmicrosoft.com' -OutputPath $w.Out -NoCompile } |
             Should -Throw '*-BlueprintPath*'
+    }
+
+    It 'refuses a list when the tenant''s values changed since it was approved' {
+        $w = New-BlueprintWorld
+        $map = Get-PETokenMap -Config @{ TenantDomain = 'fabrikam.onmicrosoft.com'; Values = @{ BreakGlass = 'someone.else@fabrikam.onmicrosoft.com' } }
+        { Invoke-FromBlueprint $w $map } | Should -Throw '*changed since*'
+    }
+
+    It 'writes no pipeline logging command from a tenant name' {
+        $w = New-BlueprintWorld
+        $listPath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '-list.json')
+        Save-PEApprovedList -List (New-BlueprintList $w.File (Approve Update AADGroup 'x ##vso[task.setvariable variable=a]b') $w.Export) -Path $listPath
+        $w.ListPath = $listPath
+        $out = @(& $script:Tool -ListPath $w.ListPath -BlueprintPath $w.File -TokenMap $script:Dev -TargetExportPath $w.Export -TargetTenantDomain 'fabrikam.onmicrosoft.com' -OutputPath $w.Out -NoCompile 6>&1 3>$null) -join "`n"
+        $out | Should -Match 'Skipped: Update AADGroup'
+        $out | Should -Not -Match '##vso\['
     }
 }

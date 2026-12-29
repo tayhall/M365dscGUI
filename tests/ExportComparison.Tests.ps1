@@ -120,3 +120,29 @@ Entra -ConfigurationData .\ConfigurationData.psd1
         $open.Count | Should -Be 1
     }
 }
+
+Describe 'Invoke-PEExportComparison with a section that only one export holds' {
+    BeforeAll {
+        function New-LoggedExport ([string]$Fixture, [string[]]$Type)
+        {
+            $folder = New-ExportCopy $Fixture
+            $n = 0
+            $lines = @(foreach ($t in $Type) { $n++; "[$n/$($Type.Count)] Extracting [$t] using {CertificateThumbprint}...$([char]0x2705)" })
+            Set-Content -LiteralPath (Join-Path $folder 'export.log') -Value $lines -Encoding utf8
+            $folder
+        }
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-cmp-root-' + [guid]::NewGuid().ToString('N'))
+        $script:r = Invoke-PEExportComparison -SourceExportPath (New-LoggedExport 'entra.ps1' 'AADGroup') `
+            -TargetExportPath (New-LoggedExport 'exchange.ps1' 'EXOAcceptedDomain') `
+            -TargetTenantDomain 'contoso-dev.onmicrosoft.com' -DataRoot $root -CompleteWorkload 'AAD', 'EXO' -WarningAction SilentlyContinue
+    }
+
+    It 'says the type was not checked and reports nothing as missing or extra' {
+        @($r.Findings | Where-Object { $_.State -eq 'Open' -and $_.Kind -ne 'NotChecked' }).Count | Should -Be 0
+        $group = @($r.Findings | Where-Object ResourceType -eq 'AADGroup')
+        $group.Count | Should -Be 1
+        $domain = @($r.Findings | Where-Object ResourceType -eq 'EXOAcceptedDomain')
+        $domain.Count | Should -Be 1
+        $domain[0].Hint | Should -BeLike '*Exchange Online is not in both exports*'
+    }
+}

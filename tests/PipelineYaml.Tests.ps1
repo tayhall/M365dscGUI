@@ -185,10 +185,15 @@ Describe 'the Tenant-Changes pipeline and the readable export run names' {
         $text | Should -Not -Match 'azureSubscription|AzurePowerShell|Writer|Connect-PipelineTenant'
     }
 
-    It 'names the export runs <Tenant>-<Workload>-v<counter>, so each workload has its own series and counter' {
+    It 'names an export run after the one ticked workload, otherwise Full, so each has its own series and counter' {
         $out = New-Yaml (New-Settings)
-        (Get-Content (Join-Path $out 'Export-Dev.yaml') -Raw) | Should -Match "(?m)^name: 'Dev-\`$\{\{ parameters\.workload \}\}-v\`$\(Rev:r\)'"
-        (Get-Content (Join-Path $out 'Export-PreProd.yaml') -Raw) | Should -Match "(?m)^name: 'PreProd-\`$\{\{ parameters\.workload \}\}-v\`$\(Rev:r\)'"
+        foreach ($tenant in 'Dev', 'PreProd')
+        {
+            $text = Get-Content (Join-Path $out "Export-$tenant.yaml") -Raw
+            $text | Should -Match "(?m)^  \`$\{\{ if and\(eq\(parameters\.wl_AAD, true\), eq\(parameters\.wl_Intune, false\)[^\r\n]*\}\}:\r?\n    series: 'AAD'"
+            $text | Should -Match "(?m)^  \`$\{\{ else \}\}:\r?\n    series: 'Full'"
+            $text | Should -Match "(?m)^name: '$tenant-\`$\{\{ variables\.series \}\}-v\`$\(Rev:r\)'"
+        }
     }
 }
 
@@ -198,28 +203,25 @@ Describe 'the workload picker of the export, Tenant-changes and Compare pipeline
         function Get-Gen { param ([string]$Dir, [string]$Name) Get-Content (Join-Path $Dir $Name) -Raw }
     }
 
-    It 'the export pipelines have one workload picker: Full first and the default, then every workload of Workloads.psd1' {
+    It 'the export pipelines have one box per workload of Workloads.psd1, all ticked, and the users box unticked' {
         $out = New-Yaml (New-Settings)
         foreach ($file in 'Export-Dev.yaml', 'Export-PreProd.yaml')
         {
             $text = Get-Gen $out $file
-            $text | Should -Match "(?s)- name: workload\s+displayName: [^\r\n]+\s+type: string\s+default: Full\s+values:\s+- Full"
-            $values = [regex]::Match($text, '(?s)- name: workload.*?values:\r?\n((?:\s+- \w+\r?\n)+)').Groups[1].Value
-            @([regex]::Matches($values, '- (\w+)') | ForEach-Object { $_.Groups[1].Value }) | Should -Be (@('Full') + @($script:Workloads | ForEach-Object { $_['Prefix'] }))
-            # The one box: users and mailboxes, unticked.
-            ([regex]::Matches($text, 'type: boolean')).Count | Should -Be 1
+            foreach ($prefix in @($script:Workloads | ForEach-Object { $_['Prefix'] }))
+            {
+                $text | Should -Match "(?s)- name: wl_$prefix\s+displayName: '[^\r\n]+'\s+type: boolean\s+default: true"
+                $text | Should -Match "(?m)^          PE_WL_${prefix}: \`$\{\{ parameters\.wl_$prefix \}\}\r?$"
+            }
+            ([regex]::Matches($text, 'type: boolean')).Count | Should -Be (@($script:Workloads).Count + 1)
             $text | Should -Match '(?s)- name: includeUserData\s+displayName: [^\r\n]+\s+type: boolean\s+default: false'
             $text | Should -Match 'PE_USER_DATA: \$\{\{ parameters\.includeUserData \}\}'
+            $text | Should -Not -Match 'PE_WORKLOAD|name: workload\b'
         }
     }
 
-    It 'the export pipelines and the compare pipeline pass the picker to the script as PE_WORKLOAD, and the compare pipeline has no boxes' {
-        $out = New-Yaml (New-Settings)
-        foreach ($file in 'Export-Dev.yaml', 'Export-PreProd.yaml')
-        {
-            (Get-Gen $out $file) | Should -Match '(?m)^          PE_WORKLOAD: \$\{\{ parameters\.workload \}\}\r?$'
-        }
-        $text = Get-Gen $out 'Compare-PreProd-to-Dev.yaml'
+    It 'the compare pipeline passes its picker as PE_WORKLOAD and has no boxes' {
+        $text = Get-Gen (New-Yaml (New-Settings)) 'Compare-PreProd-to-Dev.yaml'
         $text | Should -Match '(?m)^          PE_WORKLOAD: \$\{\{ parameters\.workload \}\}\r?$'
         $text | Should -Not -Match 'PE_WL_|type: boolean'
     }
@@ -228,7 +230,7 @@ Describe 'the workload picker of the export, Tenant-changes and Compare pipeline
         $out = New-Yaml (New-Settings)
         foreach ($file in 'Export-Dev.yaml', 'Export-PreProd.yaml')
         {
-            (Get-Gen $out $file) | Should -Not -Match 'PE_WORKLOADS|name: workloads|-Workloads|PE_WL_'
+            (Get-Gen $out $file) | Should -Not -Match 'PE_WORKLOADS|name: workloads|-Workloads'
         }
         $c = Get-Gen $out 'Compare-PreProd-to-Dev.yaml'
         $c | Should -Not -Match 'completeWorkloads|PE_COMPLETE_WORKLOADS|-CompleteWorkloads'
@@ -236,26 +238,31 @@ Describe 'the workload picker of the export, Tenant-changes and Compare pipeline
         $c | Should -Match 'PE_FROM_RUN'
     }
 
-    It 'the compare pipeline has the same picker values as the export pipelines and no checkboxes' {
+    It 'the compare pipeline has Full and every workload in its picker and no checkboxes' {
         $c = Get-Gen (New-Yaml (New-Settings)) 'Compare-PreProd-to-Dev.yaml'
         $values = [regex]::Match($c, '(?s)- name: workload.*?values:\r?\n((?:\s+- \w+\r?\n)+)').Groups[1].Value
         @([regex]::Matches($values, '- (\w+)') | ForEach-Object { $_.Groups[1].Value }) | Should -Be (@('Full') + @($script:Workloads | ForEach-Object { $_['Prefix'] }))
         $c | Should -Not -Match 'Complete in the Dev export|type: boolean|PE_WL_'
     }
 
-    It 'a workload added to a temp Workloads.psd1 is a picker value of the export, Tenant-changes and Compare pipelines (and no box appears)' {
+    It 'a workload added to a temp Workloads.psd1 is an export box and a picker value of Tenant-changes and Compare' {
         $path = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-wl-' + [guid]::NewGuid().ToString('N') + '.psd1')
         Set-Content $path -Value @('@{ Workloads = @(', "  @{ Prefix = 'AAD'; Name = 'Entra ID'; Default = `$true }", "  @{ Prefix = 'Zed9'; Name = `"Zed's thing`"; Default = `$false }", ') }')
         $out = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-yaml-out-' + [guid]::NewGuid().ToString('N'))
         & $script:Generator -SettingsPath (New-Settings) -OutputPath $out -WorkloadsPath $path 6>&1 3>$null | Out-Null
-        foreach ($file in 'Export-Dev.yaml', 'Export-PreProd.yaml', 'Tenant-Changes.yaml', 'Compare-PreProd-to-Dev.yaml')
+        foreach ($file in 'Export-Dev.yaml', 'Export-PreProd.yaml')
+        {
+            $text = Get-Gen $out $file
+            $text | Should -Match "displayName: 'Zed''s thing'"
+            $text | Should -Match 'PE_WL_Zed9'
+            $text | Should -Not -Match 'Intune'
+        }
+        foreach ($file in 'Tenant-Changes.yaml', 'Compare-PreProd-to-Dev.yaml')
         {
             $text = Get-Gen $out $file
             $text | Should -Match '(?m)^      - Zed9\r?$'
-            $text | Should -Not -Match 'Intune'
-            $text | Should -Not -Match '__[A-Z][A-Z_]*__'
+            $text | Should -Not -Match 'Intune|__[A-Z][A-Z_]*__'
         }
-        (Get-Gen $out 'Compare-PreProd-to-Dev.yaml') | Should -Not -Match 'PE_WL_|type: boolean'
     }
 
     It 'refuses a workload prefix that is not letters and digits' {
@@ -267,7 +274,7 @@ Describe 'the workload picker of the export, Tenant-changes and Compare pipeline
 
     It 'no parameter value is spliced into the script text: the picker is only in the run name, its own definition and the env block' {
         $out = New-Yaml (New-Settings)
-        foreach ($file in 'Export-Dev.yaml', 'Export-PreProd.yaml', 'Tenant-Changes.yaml')
+        foreach ($file in 'Tenant-Changes.yaml')
         {
             $uses = @((Get-Gen $out $file) -split '\r?\n' | Where-Object { $_ -match 'parameters\.workload\b' })
             $uses | ForEach-Object { $_ | Should -Match "^(name: |\s+PE_WORKLOAD: )" }
@@ -305,7 +312,7 @@ Describe 'Prod as a tenant' {
         $text = Get-Content (Join-Path (New-Yaml (New-Settings -Extra @{ ProdServiceConnection = 'sc-prod' })) 'Export-Prod.yaml') -Raw
         $text | Should -Match "azureSubscription: 'sc-prod'"
         $text | Should -Match 'artifact: ProdExport'
-        $text | Should -Match "Prod-\$\{\{ parameters.workload \}\}-v"
+        $text | Should -Match "name: 'Prod-\$\{\{ variables\.series \}\}-v"
         $text | Should -Not -Match '__[A-Z][A-Z_]*__'
     }
 }

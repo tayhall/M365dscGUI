@@ -179,8 +179,26 @@ $expansions = [ordered]@{
     '__POOL_VARIABLE_TO__'             = @(Get-TenantBranch 'to' 'poolName' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
     '__POOL_VARIABLE_TENANT__'         = @(Get-TenantBranch 'tenant' 'poolName' $values['Pool'] $values['PreProdPool'] $values['ProdPool'])
     '__WORKLOAD_CHOICES__'             =@('- Full') + @($workloadList | ForEach-Object { "- $($_.Prefix)" })
+    # The export pipelines: one box per workload, all ticked (Get-WorkloadSelection.ps1 reads them back).
+    '__WORKLOAD_BOXES__'               = @($workloadList | ForEach-Object { "- name: wl_$($_.Prefix)"; "  displayName: '$(([string]$_.Name) -replace "'", "''")'"; '  type: boolean'; '  default: true' })
+    '__WORKLOAD_ENV__'                 = @($workloadList | ForEach-Object { "PE_WL_$($_.Prefix): `${{ parameters.wl_$($_.Prefix) }}" })
     '__AZ_POWERSHELL_VERSION__'        = @($(if ($azVersion) { 'azurePowerShellVersion: OtherVersion'; "preferredAzurePowerShellVersion: '$azVersion'" } else { 'azurePowerShellVersion: LatestVersion' }))
 }
+
+# The series of an export run (part of its name): the one ticked workload, otherwise Full. A comparison reads from a Full export which workloads
+# it holds. A variable, because Azure DevOps allows no condition around a run's name.
+$seriesLines = @('variables:')
+$keyword = 'if'
+foreach ($w in $workloadList)
+{
+    $boxes = @($workloadList | ForEach-Object { "eq(parameters.wl_$($_.Prefix), $(([string]($_.Prefix -eq $w.Prefix)).ToLowerInvariant()))" })
+    $condition = if ($boxes.Count -gt 1) { 'and(' + ($boxes -join ', ') + ')' } else { $boxes[0] }
+    $seriesLines += "  `${{ $keyword $condition }}:"
+    $seriesLines += "    series: '$($w.Prefix)'"
+    $keyword = 'elseif'
+}
+$seriesLines += '  ${{ else }}:', "    series: 'Full'"
+$expansions['__SERIES_VARIABLE__'] = $seriesLines
 
 New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
 $OutputPath = (Resolve-Path -LiteralPath $OutputPath).ProviderPath

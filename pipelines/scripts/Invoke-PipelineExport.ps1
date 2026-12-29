@@ -12,7 +12,7 @@ param
     [string]$Environment,
 
     # DSC workload prefixes, comma separated, for example AAD,Intune,EXO,Teams.
-    # Not given: the workload picker of the run (PE_WORKLOAD: Full or one workload) is used.
+    # Not given: the ticked workload boxes of the run (PE_WL_<Prefix>) are used.
     [ValidatePattern('\A[A-Za-z0-9,]*\z')]
     [string]$Workloads,
 
@@ -24,11 +24,11 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $slug = $Environment.ToLowerInvariant()
 
-# Nothing may be imported or connected when there is nothing valid to export, so the list is settled first (a typed list wins). The picker
-# (PE_WORKLOAD) is Full or one workload; the run keeps the name the pipeline gave it (<Tenant>-<Workload>-v<counter>).
+# Nothing may be imported or connected when there is nothing valid to export, so the list is settled first (a typed list wins). The run
+# keeps the name the pipeline gave it (<Tenant>-<Workload>-v<counter>).
 if (-not $Workloads)
 {
-    $Workloads = & (Join-Path $PSScriptRoot Resolve-WorkloadChoice.ps1)
+    $Workloads = & (Join-Path $PSScriptRoot Get-WorkloadSelection.ps1)
 }
 
 try
@@ -42,6 +42,8 @@ try
     $userData = @(if ($env:PE_USER_DATA -ieq 'True') { '-IncludeUserData' })
     & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $repoRoot 'tools\Export-M365DscTenant.ps1') -Role Reader -Tenant $slug -Workloads ($Workloads -join ',') -OutputPath $OutputPath @userData
     if ($LASTEXITCODE -ne 0) { throw "The export failed with exit code $LASTEXITCODE." }
+    # What the run holds, as run tags: Resolve-TenantExports.ps1 reads them to offer a Full run for a one-workload comparison.
+    foreach ($prefix in $Workloads -split ',') { Write-Host "##vso[build.addbuildtag]workload-$prefix" }
 }
 finally
 {

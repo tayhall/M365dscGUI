@@ -9,7 +9,7 @@ BeforeAll {
         param ([object[]]$Builds, [int[]]$NoArtifact = @(), [object[]]$Other = @(), [string]$FailWith = '', [int]$PageSize = 100)
         $global:PEFake = @{ Builds = $Builds; NoArtifact = $NoArtifact; Other = $Other; FailWith = $FailWith; PageSize = $PageSize }
     }
-    function New-Build { param ([int]$Id, [string]$Number, [string]$Result = 'succeeded', [int]$Definition = 22) [pscustomobject]@{ id = $Id; buildNumber = $Number; result = $Result; status = 'completed'; definition = [pscustomobject]@{ id = $Definition } } }
+    function New-Build { param ([int]$Id, [string]$Number, [string]$Result = 'succeeded', [int]$Definition = 22, [string[]]$Tags = @()) [pscustomobject]@{ tags = $Tags; id = $Id; buildNumber = $Number; result = $Result; status = 'completed'; definition = [pscustomobject]@{ id = $Definition } } }
     function Resolve-Exports { param ([hashtable]$Arguments = @{}) & $script:Script -Tenant Dev -TenantMap $script:Map @Arguments }
 }
 
@@ -239,6 +239,28 @@ Describe 'pipelines\scripts\Resolve-TenantExports.ps1 per-workload series' {
         }
     }
 
+    It 'compares a workload run with a Full export tagged as holding that workload' {
+        Set-FakeAdo -Builds @(
+            (New-Build 200 'Dev-AAD-v4'),
+            (New-Build 190 'Dev-Full-v11' -Tags 'workload-EXO'),
+            (New-Build 180 'Dev-Full-v10' -Tags 'workload-AAD', 'workload-EXO'),
+            (New-Build 170 'Dev-Full-v9'))
+        $r = Resolve-Exports @{ Workload = 'AAD' }
+        $r.Latest.RunId | Should -Be '200'
+        $r.Previous.RunId | Should -Be '180'
+        $r.Previous.Name | Should -Be 'Full-v10'
+        # Full comparisons stay within the Full series.
+        (Resolve-Exports @{ Workload = 'Full' }).Latest.RunId | Should -Be '190'
+    }
+
+    It 'takes a named Full run for a workload, unless its tags say it does not hold it' {
+        Set-FakeAdo -Builds @(
+            (New-Build 200 'Dev-AAD-v4'), (New-Build 190 'Dev-Full-v11' -Tags 'workload-EXO'), (New-Build 170 'Dev-Full-v9'))
+        (Resolve-Exports @{ Workload = 'AAD'; PreviousVersion = 'Full-v9' }).Previous.RunId | Should -Be '170'
+        { Resolve-Exports @{ Workload = 'AAD'; PreviousVersion = 'Full-v11' } } | Should -Throw '*does not hold AAD*'
+        { Resolve-Exports @{ Workload = 'AAD'; PreviousVersion = '190' } } | Should -Throw '*does not hold AAD*'
+    }
+
     It 'takes the newest and the previous run of the chosen workload only' {
         $aad = Resolve-Exports @{ Workload = 'AAD' }
         $aad.Latest.RunId | Should -Be '150'
@@ -268,7 +290,7 @@ Describe 'pipelines\scripts\Resolve-TenantExports.ps1 per-workload series' {
     }
 
     It 'refuses a numeric run id that belongs to another workload series, and takes an old run with no series name' {
-        { Resolve-Exports @{ Workload = 'AAD'; ExportVersion = '140' } } | Should -Throw '*Full*not*AAD*'
+        { Resolve-Exports @{ Workload = 'AAD'; ExportVersion = '130' } } | Should -Throw '*Intune*not*AAD*'
         $r = Resolve-Exports @{ Workload = 'Full'; ExportVersion = '140'; PreviousVersion = '90' }
         $r.Previous.RunId | Should -Be '90'
     }

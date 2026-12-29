@@ -10,40 +10,39 @@ BeforeAll {
     }
 }
 
-Describe 'Invoke-PipelineExport.ps1 workload picker' {
+Describe 'Invoke-PipelineExport.ps1 workload boxes' {
     BeforeEach {
-        $script:savedPicker = $env:PE_WORKLOAD
-        Remove-Item Env:PE_WORKLOAD -ErrorAction SilentlyContinue
+        $script:savedBoxes = @{}
+        foreach ($name in @([Environment]::GetEnvironmentVariables().Keys | Where-Object { $_ -like 'PE_WL_*' })) { $script:savedBoxes[$name] = [Environment]::GetEnvironmentVariable($name) }
+        Clear-WorkloadEnv
 
         # A copy of the script in a temp tree whose connect, disconnect and export steps are stubs that write marker lines.
         $script:tree = Join-Path $TestDrive 'repo'
         $scripts = New-Item -ItemType Directory -Path (Join-Path $tree 'pipelines\scripts') -Force
         New-Item -ItemType Directory -Path (Join-Path $tree 'tools'), (Join-Path $tree 'src\PolicyEngine\Data') -Force | Out-Null
-        Copy-Item (Join-Path $repoRoot 'pipelines\scripts\Invoke-PipelineExport.ps1'), (Join-Path $repoRoot 'pipelines\scripts\Resolve-WorkloadChoice.ps1') -Destination $scripts
+        Copy-Item (Join-Path $repoRoot 'pipelines\scripts\Invoke-PipelineExport.ps1'), (Join-Path $repoRoot 'pipelines\scripts\Get-WorkloadSelection.ps1') -Destination $scripts
         Copy-Item (Join-Path $repoRoot 'src\PolicyEngine\Data\Workloads.psd1') -Destination (Join-Path $tree 'src\PolicyEngine\Data')
         Set-Content (Join-Path $scripts 'Connect-PipelineTenant.ps1') 'param($Environment, $Role) "CONNECT"'
         Set-Content (Join-Path $scripts 'Disconnect-PipelineTenant.ps1') 'param($Slug, $Role) "DISCONNECT"'
         Set-Content (Join-Path $tree 'tools\Export-M365DscTenant.ps1') 'param($Role, $Tenant, $Workloads, $OutputPath, [switch]$IncludeUserData) "EXPORT:$Workloads"; "USERS:$IncludeUserData"; "PROCESS:$PID"; if ($OutputPath -like ''*fail'') { exit 1 }'
         $script:exportScript = Join-Path $scripts 'Invoke-PipelineExport.ps1'
     }
-    AfterEach { if ($null -eq $script:savedPicker) { Remove-Item Env:PE_WORKLOAD -ErrorAction SilentlyContinue } else { $env:PE_WORKLOAD = $script:savedPicker } }
+    AfterEach { Clear-WorkloadEnv; foreach ($name in $script:savedBoxes.Keys) { [Environment]::SetEnvironmentVariable($name, $script:savedBoxes[$name]) } }
 
     # Security and Compliance cannot connect in the session the Azure PowerShell task signed in (every SC type failed there).
     It 'runs the export in a process of its own' {
-        $env:PE_WORKLOAD = 'SC'
+        $env:PE_WL_SC = 'True'
         $out = @(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))
         $out | Should -Contain 'EXPORT:SC'
         $out | Should -Not -Contain "PROCESS:$PID"
     }
 
     It 'leaves users and mailboxes out unless the run asks for them' {
-        $env:PE_WORKLOAD = 'EXO'
+        $env:PE_WL_EXO = 'True'
         $saved = $env:PE_USER_DATA
         try
         {
             Remove-Item Env:PE_USER_DATA -ErrorAction SilentlyContinue
-            (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'USERS:False'
-            $env:PE_USER_DATA = 'False'
             (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'USERS:False'
             $env:PE_USER_DATA = 'True'
             (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'USERS:True'
@@ -52,35 +51,27 @@ Describe 'Invoke-PipelineExport.ps1 workload picker' {
     }
 
     It 'fails the step when the export fails, and still disconnects' {
-        $env:PE_WORKLOAD = 'AAD'
+        $env:PE_WL_AAD = 'True'
         $seen = [System.Collections.Generic.List[string]]::new()
         { & $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'fail') | ForEach-Object { $seen.Add([string]$_) } } | Should -Throw '*exit code 1*'
         $seen | Should -Contain 'DISCONNECT'
     }
 
-    It 'exports the one workload the picker names' {
-        $env:PE_WORKLOAD = 'AAD'
-        (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'EXPORT:AAD'
+    It 'exports the ticked workloads' {
+        $env:PE_WL_AAD = 'True'; $env:PE_WL_SC = 'True'; $env:PE_WL_EXO = 'False'
+        (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'EXPORT:AAD,SC'
     }
 
-    It 'exports every default workload for Full, and for no picker at all' {
-        $env:PE_WORKLOAD = 'Full'
-        (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'EXPORT:AAD,Intune,EXO,Teams,SC,SPO,OD'
-        Remove-Item Env:PE_WORKLOAD
-        (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'EXPORT:AAD,Intune,EXO,Teams,SC,SPO,OD'
-    }
-
-    It 'stops before it connects to the tenant when the picker is not a workload' {
-        $env:PE_WORKLOAD = 'Exchange'
+    It 'stops before it connects to the tenant when nothing is ticked' {
         $out = @()
         $thrown = $null
         try { $out = @(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out')) } catch { $thrown = $_ }
-        $thrown.Exception.Message | Should -Match 'Exchange.*Full, AAD'
+        $thrown.Exception.Message | Should -Match 'No workload is ticked'
         ($out -join ' ') | Should -Not -Match 'CONNECT|EXPORT'
     }
 
-    It 'lets a typed -Workloads win over the picker' {
-        $env:PE_WORKLOAD = 'AAD'
+    It 'lets a typed -Workloads win over the boxes' {
+        $env:PE_WL_AAD = 'True'
         (@(& $exportScript -Environment Dev -Workloads 'EXO,SC' -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'EXPORT:EXO,SC'
     }
 }

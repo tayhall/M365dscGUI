@@ -1,5 +1,7 @@
-# One series of runs per workload: Dev-Full-v1, Dev-AAD-v1 ... each counts on its own. Tenant-Changes compares a run with the one before it in its series.
-name: 'Dev-${{ parameters.workload }}-v$(Rev:r)'
+# One box per workload, all ticked. A run with one box ticked is named after it (Dev-AAD-v1), any other Dev-Full-v1. Each run is tagged with the
+# workloads it exported, so a comparison of one workload can use a Full run that holds it, and only compares what both exports hold.
+__SERIES_VARIABLE__
+name: 'Dev-${{ variables.series }}-v$(Rev:r)'
 
 trigger: none
 
@@ -13,12 +15,7 @@ schedules:
 
 # Dev's tenant, Key Vault and app id are in pipelines/config/Dev.psd1, read by the script.
 parameters:
-  - name: workload
-    displayName: 'What to export: Full (every default workload) or one workload'
-    type: string
-    default: Full
-    values:
-      __WORKLOAD_CHOICES__
+  __WORKLOAD_BOXES__
   - name: includeUserData
     displayName: 'Also export users and mailboxes (slower; comparisons ignore them)'
     type: boolean
@@ -47,7 +44,7 @@ jobs:
           Inline: |
             & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineExport.ps1' -Environment Dev -OutputPath '$(Build.ArtifactStagingDirectory)/export'
         env:
-          PE_WORKLOAD: ${{ parameters.workload }}
+          __WORKLOAD_ENV__
           PE_USER_DATA: ${{ parameters.includeUserData }}
 
       - pwsh: |

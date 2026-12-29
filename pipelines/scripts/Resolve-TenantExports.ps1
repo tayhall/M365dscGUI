@@ -5,7 +5,8 @@
     Uses the pipeline's own access token over the Azure DevOps REST API (the same mechanism as New-ExportRetentionLease.ps1) to list the
     completed runs of the tenant's export pipeline. Blank versions mean "the newest successful run that still has its artifact" and "the
     successful run just before the latest". A version is a friendly name (v9, the counter in the run name 'Dev-export-v9') or, for an old
-    run whose name has no counter, a numeric run id. "Previous" is looked up, never calculated as the number minus one, because the
+    run whose name has no counter, a numeric run id. With one workload, a Full run tagged as holding it (workload-<prefix>) counts too, and
+    Full-v9 names one (then only what both exports hold is compared). "Previous" is looked up, never calculated as the number minus one, because the
     counter also counts failed and cancelled runs.
     Refuses, saying why: a name that does not exist, a run that did not succeed, a run of another pipeline, a run whose artifact retention
     deleted, an "after" that is not newer than the "before", and a tenant with no earlier successful export.
@@ -29,11 +30,11 @@ param
 
     # The "after" export: blank or the word latest (the newest), a friendly name such as v9, or a numeric run id. The pipeline fields default to
     # the word latest because Azure DevOps disables the Run button for a text parameter whose default is empty.
-    [ValidatePattern('\A(v\d{1,6}|\d{1,12}|latest)?\z')]
+    [ValidatePattern('\A((Full-)?v\d{1,6}|\d{1,12}|latest)?\z')]
     [string]$ExportVersion = '',
 
     # The "before" export, same forms. Blank or the word previous (the field's default): the successful run just before the "after" one.
-    [ValidatePattern('\A(v\d{1,6}|\d{1,12}|previous|latest)?\z')]
+    [ValidatePattern('\A((Full-)?v\d{1,6}|\d{1,12}|previous|latest)?\z')]
     [string]$PreviousVersion = '',
 
     # Only the "after" export is wanted (the Compare pipeline looks up one export per tenant): no previous run is looked for or required, and
@@ -95,8 +96,14 @@ for ($page = 0; $page -lt 10; $page++)
     if (-not $token) { break }
 }
 $builds = @($builds | Sort-Object { -[int]$_.id })
-# Only the chosen workloads series (<Tenant>-<Workload>-v<counter>) is a candidate for a default or a v-name.
+$fullPattern = '\A' + [regex]::Escape("$Tenant-Full") + '-v\d{1,6}\z'
+function Get-WorkloadTag { param ($Build) @($Build.tags | Where-Object { [string]$_ -like 'workload-*' }) }
+# The chosen workloads series (<Tenant>-<Workload>-v<counter>) and, for one workload, the Full runs tagged as holding it are the candidates
+# for a default. A v-name is of the chosen series; Full-v9 names a Full run.
 $seriesBuilds = @($builds | Where-Object { [string]$_.buildNumber -cmatch $seriesPattern })
+$candidates = @($builds | Where-Object {
+        [string]$_.buildNumber -cmatch $seriesPattern -or
+        ($Workload -cne 'Full' -and [string]$_.buildNumber -cmatch $fullPattern -and (Get-WorkloadTag $_) -contains "workload-$Workload") })
 
 function Test-Artifact
 {
@@ -116,6 +123,7 @@ function Get-RunLabel
     {
         throw "The run name of export run id $($Build.id) has characters or a length this pipeline will not pass on (letters, digits, space, dot, hyphen and round brackets, up to 40). It is set by the export pipeline's name: line."
     }
+    if ($Workload -cne 'Full' -and $name -cmatch $fullPattern) { return $name -creplace "\A$Tenant-", '' }
     if ($name -cmatch '(?:\A|-)(v\d{1,6})\z') { return $Matches[1] }
     return "run $($Build.id)"
 }
@@ -124,9 +132,11 @@ function Resolve-Version
 {
     # A named run: friendly name or numeric id -> the build, after checking it is a successful run of this pipeline with its artifact.
     param ([string]$Version)
-    if ($Version -cmatch '\Av\d{1,6}\z')
+    if ($Version -cmatch '\A(Full-)?v\d{1,6}\z')
     {
-        $found = @($seriesBuilds | Where-Object { [string]$_.buildNumber -cmatch "-$Version\z" }) | Select-Object -First 1
+        $named = if ($Version -clike 'Full-*') { @($builds | Where-Object { [string]$_.buildNumber -ceq "$Tenant-$Version" }) }
+        else { @($seriesBuilds | Where-Object { [string]$_.buildNumber -cmatch "-$Version\z" }) }
+        $found = $named | Select-Object -First 1
         if (-not $found) { throw "There is no completed run named $Version of the $what exports (run names look like $Tenant-$Workload-v9)." }
     }
     else
@@ -139,10 +149,16 @@ function Resolve-Version
             if ([int]$found.definition.id -ne $definitionId) { throw "Run $Version belongs to another pipeline than the $Tenant export pipeline." }
         }
         # A run of another workload series is refused (an old run with no series name, such as the legacy export-vN, is still allowed).
-        if ([string]$found.buildNumber -cmatch "\A$([regex]::Escape($Tenant))-([A-Za-z0-9]+)-v\d{1,6}\z" -and $Matches[1] -cne $Workload -and $Matches[1] -cne 'export')
+        if ([string]$found.buildNumber -cmatch "\A$([regex]::Escape($Tenant))-([A-Za-z0-9]+)-v\d{1,6}\z" -and $Matches[1] -cne $Workload -and $Matches[1] -cne 'export' -and $Matches[1] -cne 'Full')
         {
             throw "Run $Version is a $($Matches[1]) export, not $Workload. Pick a run of the $what exports."
         }
+    }
+    # A Full run with no tags was made before runs were tagged: taken when named, as only what both exports hold is compared.
+    $tags = Get-WorkloadTag $found
+    if ($Workload -cne 'Full' -and [string]$found.buildNumber -cmatch $fullPattern -and $tags.Count -and $tags -notcontains "workload-$Workload")
+    {
+        throw "Run $Version is a Full export that does not hold $Workload. Pick another run."
     }
     if ([string]$found.result -ne 'succeeded') { throw "Run $(Get-RunLabel $found) (id $($found.id)) of the $what export did not succeed (result: $($found.result))." }
     if (-not (Test-Artifact ([int]$found.id))) { throw "Run $(Get-RunLabel $found) (id $($found.id)) of the $what export no longer has its artifact $artifactName (retention deleted it). Pick another run." }
@@ -154,7 +170,7 @@ function Get-Candidate
 {
     param ([int]$BelowId = [int]::MaxValue, [int]$Skip = 0)
     $count = 0
-    foreach ($build in $seriesBuilds | Where-Object { [string]$_.result -eq 'succeeded' -and [int]$_.id -lt $BelowId })
+    foreach ($build in $candidates | Where-Object { [string]$_.result -eq 'succeeded' -and [int]$_.id -lt $BelowId })
     {
         if (-not (Test-Artifact ([int]$build.id))) { continue }
         if ($count -ge $Skip) { return $build }

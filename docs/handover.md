@@ -369,3 +369,14 @@ Open:
 - **Tenant-to-tenant compare ignores export.log** (older than the Blueprint, not changed): the upload check reads only export.ps1, so a type
   the target failed to export can show as Missing with a Create offered. The Blueprint comparison reads the log itself.
 - The tenant configs have no `Values` yet; the domain and organisation name become tokens without them. Break-glass accounts need names there.
+
+## Export boxes and partial Full runs (2026-12-29)
+
+- A Full export is every workload. Users and mailboxes are left out unless "Also export users and mailboxes" is ticked. Built-in information
+  types and case/search types are never exported (`Data\ExcludedTypes.psd1`).
+- Each export pipeline has one box per workload, all ticked. One box ticked names the run after that workload; anything else names it `Full`.
+  Runs are tagged `workload-<prefix>`.
+- A comparison only compares what both exports hold; the rest is "not checked", never missing or extra.
+- With one workload picked, Tenant changes and Compare also use `Full` runs tagged as holding it. A run made before the tags is used only when
+  named (`Full-v9`, or its run id).
+- Open: the Dev daily schedule in `Export-Dev.yaml` names the `develop` branch, which the Azure DevOps repo does not have, so it never runs.

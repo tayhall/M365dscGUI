@@ -103,6 +103,19 @@ function Invoke-PEExportComparison
 
     $check = Get-PECheck -Latest -Kind Full -Tenant 'target' -DataRoot $DataRoot
     $blueprint = Get-PEBlueprint -Name 'target' -DataRoot $DataRoot
+    # A section (workload) the source export does not hold was never read there: the target's types of it are NotChecked, not
+    # extras. (A section the target lacks is already NotChecked as "workload not uploaded".) What an export holds is what its
+    # export.log and records name; a source with no log, or a Blueprint, limits nothing.
+    $readTypes = @($state.Meta.ReadTypes | Where-Object { $_ })
+    if ($readTypes.Count -gt 0)
+    {
+        $types = $readTypes + @($state.Records | ForEach-Object { [string]$_.ResourceType }) + @($state.NotChecked | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.ResourceType })
+        $held = @($types | ForEach-Object { Get-PEWorkload -ResourceType $_ } | Sort-Object -Unique)
+        $unchecked = @($targetState.Records | ForEach-Object { [string]$_.ResourceType } | Sort-Object -Unique |
+                Where-Object { (Get-PEWorkload -ResourceType $_) -notin (@('Other') + $held) } |
+                ForEach-Object { [pscustomobject]@{ ResourceType = $_; Reason = "$(Get-PEWorkload -ResourceType $_) is not in both exports, so it was not compared." } })
+        $check.State.NotChecked = @($check.State.NotChecked | Where-Object { $null -ne $_ }) + $unchecked
+    }
     Write-PEProgress "Comparing $(@($blueprint.Records).Count) source records with $(@($check.State.Records).Count) target records..."
     $findings = @(Compare-PEState -Blueprint $blueprint -Target $check.State -Decisions @($Decision) -WarningAction SilentlyContinue)
     Write-PEProgress "Compared: $($findings.Count) findings."

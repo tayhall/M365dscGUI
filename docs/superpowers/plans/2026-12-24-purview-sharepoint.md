@@ -30,7 +30,7 @@
 
 - [x] **6. Workloads.** `Data\Workloads.psd1`: add `SPO` and `OD`, `Default = $false`; the pickers and YAML follow (`New-PipelineYaml.ps1`).
   Test: `WorkloadSelection.Tests.ps1`.
-- [ ] **7. Permissions.** `tools\New-PETenantApps.ps1` takes them from DSC's list; remove the SharePoint skip. The user signs in once per tenant.
+- [x] **7. Permissions.** `tools\New-PETenantApps.ps1` takes them from DSC's list; remove the SharePoint skip. The user signs in once per tenant.
 - [ ] **8. Verify.** Export, compare and apply one tenant setting on Dev, as steps 4 and 5.
 
 ## Review Focus

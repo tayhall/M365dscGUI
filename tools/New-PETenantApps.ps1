@@ -35,10 +35,10 @@ param
     # Reader only: no Writer app, so the tenant can be checked but not brought into line.
     [switch]$NoWriter,
 
-    # Directory roles. Exchange Online and Teams app-only access need one on top of the Graph permissions.
+    # Directory roles. Exchange Online, Teams and Security and Compliance app-only access need one on top of the Graph permissions.
     [string[]]$ReaderRoles = @('Global Reader'),
 
-    [string[]]$WriterRoles = @(),
+    [string[]]$WriterRoles = @('Exchange Administrator'),
 
     [ValidateRange(1, 36)]
     [int]$MonthsValid = 12,

@@ -285,7 +285,8 @@ Describe 'New-PEOfflineConfig plans the findings of an action together' {
 Describe 'New-PEOfflineConfig when the engine refuses one finding of a group' {
     BeforeAll {
         $script:Temp = Join-Path ([System.IO.Path]::GetTempPath()) ('pe-offcfg-' + [guid]::NewGuid())
-        # SC types are blocked for a revert (Data\RevertBlocked.psd1): New-PERectifyPlan refuses that one finding, not the others.
+        # A blocked type (Data\RevertBlocked.psd1; no type is today): New-PERectifyPlan refuses that one finding, not the others.
+        Mock -ModuleName PolicyEngine Get-PERevertBlock { 'Security and Compliance is blocked in this test' } -ParameterFilter { $ResourceType -like 'SC*' }
         $blocked = [pscustomobject]@{ ResourceType = 'SCSensitivityLabel'; Key = 'Secret'; Workload = 'Security and Compliance'; Properties = [ordered]@{ Name = 'Secret'; Ensure = 'Present' } }
         $own = @((New-TestGroup 'One'), (New-TestGroup 'Two'), $blocked, (New-TestGroup 'Three'))
         $target = New-TestState -Records @((New-TestGroup 'Other'))

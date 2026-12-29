@@ -23,7 +23,7 @@
   `BlueprintCompare.Tests.ps1`.
 - [x] **4. Compare.** Blueprint against Dev with `SC`, holding a few picked labels, DLP and retention items. Expected: 100% on the tenant they
   were picked from; review what differs on the other for values that are tenant ids (add to `TenantBound` only those).
-- [ ] **5. Apply.** Change one retention description by hand on Dev (ask first), approve, Apply-Approved in Test mode, then for real. If SC
+- [x] **5. Apply.** Change one retention description by hand on Dev (ask first), approve, Apply-Approved in Test mode, then for real. If SC
   applies: remove the `^SC` rule in `Data\RevertBlocked.psd1`, with its tests. If not: stop and discuss.
 
 ## Stage 2: SharePoint and OneDrive

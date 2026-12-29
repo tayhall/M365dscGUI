@@ -6,7 +6,7 @@ Pinned module: Microsoft365DSC 2.26.1015.1. Filed means a public issue exists; c
 
 | Issue | Summary |
 | --- | --- |
-| [#7563](https://github.com/Microsoft365DSC/Microsoft365DSC/issues/7563) | `SC*` resources fail with "Object reference not set to an instance of an object" in `Connect-ExchangeOnline` when invoked through the LCM; the same connection works as SYSTEM, inside the `PowerShell.7` endpoint, in-process through DSC, and for `EXO*` resources through the LCM. The engine refuses to revert `SC*` types meanwhile (`Data\RevertBlocked.psd1`); remove that rule when this is fixed. |
+| [#7563](https://github.com/Microsoft365DSC/Microsoft365DSC/issues/7563) | `SC*` resources fail with "Object reference not set to an instance of an object" in `Connect-ExchangeOnline` when invoked through the LCM; the same connection works as SYSTEM, inside the `PowerShell.7` endpoint, in-process through DSC, and for `EXO*` resources through the LCM. Fixed in 2.26.1028.1: an apply through `Invoke-DscResource` worked on 2026-12-29, and the engine no longer blocks `SC*`. |
 
 ## Candidates (not filed)
 

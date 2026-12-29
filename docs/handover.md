@@ -204,7 +204,15 @@ ran inside the Azure PowerShell task's signed-in session; in a process of its ow
   group that exposes those cmdlets. Labels, label policies, DLP and retention read.
 - A Security and Compliance export took 6, 25 and 40 minutes on different runs. A hosted job stops at 60, so it stays a workload of its own, outside Full.
 - Compare tried on 42 labels, label policies, DLP and retention items picked from Dev: Dev 42 of 42; PreProd 21 of 42 (mostly `Priority`, which
-  moves when a label or policy is missing, one missing label, one extra label policy). Nothing is approvable while `^SC` is in `RevertBlocked.psd1`.
+  moves when a label or policy is missing, one missing label, one extra label policy). Applying was blocked at the time; see below.
+
+### Applying Security and Compliance (2026-12-29)
+
+One retention policy comment was applied to Dev from the Blueprint (run 111), so the `^SC` rule is gone from `RevertBlocked.psd1`.
+The Writer needs a directory role: without one the apply fails with "`New-RetentionCompliancePolicy` is not recognized" and writes
+nothing. Exchange Administrator was enough; `New-PETenantApps.ps1` now gives the Writer that role. Existing tenants need it added by hand.
+Not tested: applying DLP, labels or label policies, and creating or removing any Security and Compliance item. Retention rules
+(`SCRetentionComplianceRule`) could not be read on Dev in run 109.
 
 ## HTML drift report (2026-11-03)
 

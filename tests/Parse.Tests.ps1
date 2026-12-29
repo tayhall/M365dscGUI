@@ -67,7 +67,9 @@ Describe 'Get-PEWorkload' {
             Get-PEWorkload -ResourceType 'EXOAcceptedDomain' | Should -Be 'Exchange Online'
             Get-PEWorkload -ResourceType 'TeamsMeetingPolicy' | Should -Be 'Teams'
             Get-PEWorkload -ResourceType 'IntuneX' | Should -Be 'Intune'
-            Get-PEWorkload -ResourceType 'SPOSite' | Should -Be 'Other'
+            Get-PEWorkload -ResourceType 'SPOSite' | Should -Be 'SharePoint'
+            Get-PEWorkload -ResourceType 'ODSettings' | Should -Be 'OneDrive'
+            Get-PEWorkload -ResourceType 'PlannerPlan' | Should -Be 'Other'
         }
     }
 }

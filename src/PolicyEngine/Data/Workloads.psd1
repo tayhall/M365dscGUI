@@ -12,5 +12,7 @@
         @{ Prefix = 'EXO'; Name = 'Exchange Online'; Default = $true }
         @{ Prefix = 'Teams'; Name = 'Teams'; Default = $true }
         @{ Prefix = 'SC'; Name = 'Security and Compliance'; Default = $false; OwnProcess = $true }
+        @{ Prefix = 'SPO'; Name = 'SharePoint'; Default = $false }
+        @{ Prefix = 'OD'; Name = 'OneDrive'; Default = $false }
     )
 }

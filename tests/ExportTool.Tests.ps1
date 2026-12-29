@@ -188,3 +188,11 @@ Describe 'Test-PEExportPartFailed' {
         & (Get-Module PolicyEngine) { Test-PEExportPartFailed -PartPath $args[0] } $script:PartDir | Should -BeTrue
     }
 }
+
+Describe 'Remove-PEUserDataComponent' {
+    It 'drops the per-user and per-mailbox types and keeps tenant settings, in order' {
+        Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
+        $kept = @(& (Get-Module PolicyEngine) { Remove-PEUserDataComponent -Component 'AADUser', 'AADGroup', 'EXOMailboxSettings', 'EXOManagementRoleEntry', 'TeamsUser', 'SPOUserProfileProperty', 'SPOPropertyBag', 'EXOMailboxPlan' })
+        $kept | Should -Be @('AADGroup', 'EXOManagementRoleEntry', 'SPOPropertyBag', 'EXOMailboxPlan')
+    }
+}

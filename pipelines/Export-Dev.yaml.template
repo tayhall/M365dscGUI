@@ -19,6 +19,10 @@ parameters:
     default: Full
     values:
       __WORKLOAD_CHOICES__
+  - name: includeUserData
+    displayName: 'Also export users and mailboxes (slower; comparisons ignore them)'
+    type: boolean
+    default: false
 
 pool:  # needs pwsh 7.6+ and local admin
   __POOL_SPEC__
@@ -44,6 +48,7 @@ jobs:
             & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Invoke-PipelineExport.ps1' -Environment Dev -OutputPath '$(Build.ArtifactStagingDirectory)/export'
         env:
           PE_WORKLOAD: ${{ parameters.workload }}
+          PE_USER_DATA: ${{ parameters.includeUserData }}
 
       - pwsh: |
           & '$(Build.SourcesDirectory)/__REPO_FOLDER__/pipelines/scripts/Disconnect-PipelineTenant.ps1' -Slug dev -Role Reader

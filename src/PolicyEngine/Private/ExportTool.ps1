@@ -2,6 +2,18 @@
 # The wait below calls it about twice a second, so a long export can be stopped.
 $script:PEJobCancelCheck = $null
 
+function Remove-PEUserDataComponent
+{
+    # The components without the ones that are one user's or one mailbox's data: the types Data\ExcludedTypes.psd1 leaves out
+    # as 'Out of scope (users...' or '(mailboxes...'. They are never compared, so an export skips them unless asked for them.
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param ([string[]]$Component)
+
+    $excluded = Get-PEExcludedTypeMap
+    return [string[]]@($Component | Where-Object { $_ -and -not ($excluded.ContainsKey($_) -and $excluded[$_].Reason -like 'Out of scope (*') })
+}
+
 function Split-PEExportComponent
 {
     # Splits DSC component names into the ones one export process can read together (Main) and the ones of a workload that needs

@@ -23,7 +23,7 @@ Describe 'Invoke-PipelineExport.ps1 workload picker' {
         Copy-Item (Join-Path $repoRoot 'src\PolicyEngine\Data\Workloads.psd1') -Destination (Join-Path $tree 'src\PolicyEngine\Data')
         Set-Content (Join-Path $scripts 'Connect-PipelineTenant.ps1') 'param($Environment, $Role) "CONNECT"'
         Set-Content (Join-Path $scripts 'Disconnect-PipelineTenant.ps1') 'param($Slug, $Role) "DISCONNECT"'
-        Set-Content (Join-Path $tree 'tools\Export-M365DscTenant.ps1') 'param($Role, $Tenant, $Workloads, $OutputPath) "EXPORT:$Workloads"; "PROCESS:$PID"; if ($OutputPath -like ''*fail'') { exit 1 }'
+        Set-Content (Join-Path $tree 'tools\Export-M365DscTenant.ps1') 'param($Role, $Tenant, $Workloads, $OutputPath, [switch]$IncludeUserData) "EXPORT:$Workloads"; "USERS:$IncludeUserData"; "PROCESS:$PID"; if ($OutputPath -like ''*fail'') { exit 1 }'
         $script:exportScript = Join-Path $scripts 'Invoke-PipelineExport.ps1'
     }
     AfterEach { if ($null -eq $script:savedPicker) { Remove-Item Env:PE_WORKLOAD -ErrorAction SilentlyContinue } else { $env:PE_WORKLOAD = $script:savedPicker } }
@@ -34,6 +34,21 @@ Describe 'Invoke-PipelineExport.ps1 workload picker' {
         $out = @(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))
         $out | Should -Contain 'EXPORT:SC'
         $out | Should -Not -Contain "PROCESS:$PID"
+    }
+
+    It 'leaves users and mailboxes out unless the run asks for them' {
+        $env:PE_WORKLOAD = 'EXO'
+        $saved = $env:PE_USER_DATA
+        try
+        {
+            Remove-Item Env:PE_USER_DATA -ErrorAction SilentlyContinue
+            (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'USERS:False'
+            $env:PE_USER_DATA = 'False'
+            (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'USERS:False'
+            $env:PE_USER_DATA = 'True'
+            (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'USERS:True'
+        }
+        finally { $env:PE_USER_DATA = $saved }
     }
 
     It 'fails the step when the export fails, and still disconnects' {

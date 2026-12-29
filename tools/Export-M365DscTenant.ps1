@@ -21,6 +21,9 @@ param
     # so child processes pass ONE comma-joined string ('AAD,Intune'); it is split below. An array works in-process.
     [string[]]$Workloads = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\Workloads.psd1')).Workloads | Where-Object { $_.Default } | ForEach-Object { $_.Prefix }),
 
+    # Also export the types that are one user's or one mailbox's data (left out otherwise: comparisons ignore them).
+    [switch]$IncludeUserData,
+
     # Overrides -Workloads with an explicit list of DSC resource names.
     [string[]]$Components,
 
@@ -59,14 +62,13 @@ if (-not (Test-Path $appInfoPath))
 }
 $app = Get-Content $appInfoPath -Raw | ConvertFrom-Json
 
-if (-not $Components)
+$fromWorkloads = -not $Components
+if ($fromWorkloads)
 {
     $resourceList = Get-Content (Join-Path (Get-Module Microsoft365DSC).ModuleBase 'ResourcePermissions.json') -Raw | ConvertFrom-Json
     $pattern = '^(' + ($Workloads -join '|') + ')'
     $Components = @($resourceList.PSObject.Properties.Name | Where-Object { $_ -match $pattern })
 }
-"Exporting $($Components.Count) components as $Role"
-
 if (-not $OutputPath)
 {
     $repoRoot = Split-Path $PSScriptRoot -Parent
@@ -81,6 +83,14 @@ Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') 
 # Data\Workloads.psd1 (Security and Compliance) cannot share it with the others: after an Entra or Intune component their
 # connection fails, and before a Teams component Teams fails to load. Those components are exported by a second process of
 # this tool (below) and merged into this export. When only such components are asked for, nothing is split.
+if ($fromWorkloads -and -not $IncludeUserData)
+{
+    $all = $Components.Count
+    $Components = @(& (Get-Module PolicyEngine) { param ($c) Remove-PEUserDataComponent -Component $c } $Components)
+    "Left out $($all - $Components.Count) user and mailbox component(s)."
+}
+"Exporting $($Components.Count) components as $Role"
+# Components one export process cannot read together are split off (see above).
 $split = & (Get-Module PolicyEngine) { param ($c) Split-PEExportComponent -Component $c } $Components
 $partComponents = @()
 if (@($split.Isolated).Count -gt 0 -and @($split.Main).Count -gt 0)

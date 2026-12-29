@@ -206,7 +206,10 @@ Describe 'the workload picker of the export, Tenant-changes and Compare pipeline
             $text | Should -Match "(?s)- name: workload\s+displayName: [^\r\n]+\s+type: string\s+default: Full\s+values:\s+- Full"
             $values = [regex]::Match($text, '(?s)- name: workload.*?values:\r?\n((?:\s+- \w+\r?\n)+)').Groups[1].Value
             @([regex]::Matches($values, '- (\w+)') | ForEach-Object { $_.Groups[1].Value }) | Should -Be (@('Full') + @($script:Workloads | ForEach-Object { $_['Prefix'] }))
-            ([regex]::Matches($text, 'type: boolean')).Count | Should -Be 0
+            # The one box: users and mailboxes, unticked.
+            ([regex]::Matches($text, 'type: boolean')).Count | Should -Be 1
+            $text | Should -Match '(?s)- name: includeUserData\s+displayName: [^\r\n]+\s+type: boolean\s+default: false'
+            $text | Should -Match 'PE_USER_DATA: \$\{\{ parameters\.includeUserData \}\}'
         }
     }
 

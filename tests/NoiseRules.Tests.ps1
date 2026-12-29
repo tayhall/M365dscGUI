@@ -52,6 +52,12 @@ Describe 'Noise rules (cross-tenant)' {
         $f[0].State | Should -Be 'Suppressed'
     }
 
+    It 'suppresses the role definition that comes and goes between exports, by its exact name only' {
+        $f = Get-Finding -Source @((New-Rec AADRoleDefinition 'Resource Policy Administrator'), (New-Rec AADRoleDefinition 'Resource Policy Administrator Copy')) -Target @()
+        ($f | Where-Object Key -eq 'Resource Policy Administrator').State | Should -Be 'Suppressed'
+        ($f | Where-Object Key -eq 'Resource Policy Administrator Copy').State | Should -Be 'Open'
+    }
+
     It 'matches generated role group names on both sides, and leaves a custom role group Open' {
         $f = Get-Finding -Source @(
             (New-Rec EXORoleGroup 'TenantAdmins_610116055'), (New-Rec EXORoleGroup 'RIM-MailboxAdmins9a109cd44eb64fb6ab310c6ef34f9ae5'),

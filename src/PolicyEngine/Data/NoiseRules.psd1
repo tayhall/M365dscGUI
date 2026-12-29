@@ -48,5 +48,11 @@
             KeyRegex = '^Group for Answers in Viva Engage'
             Reason = 'Viva Engage system group: the name ends in an id that is different in every tenant'
         }
+        @{
+            Id = 'flickering-role-definition'
+            Types = @('AADRoleDefinition')
+            KeyRegex = '^Resource Policy Administrator$'
+            Reason = 'It comes and goes between exports: shown in one and missing from the next'
+        }
     )
 }

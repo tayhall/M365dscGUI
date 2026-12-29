@@ -380,3 +380,5 @@ Open:
 - With one workload picked, Tenant changes and Compare also use `Full` runs tagged as holding it. A run made before the tags is used only when
   named (`Full-v9`, or its run id).
 - Open: the Dev daily schedule in `Export-Dev.yaml` names the `develop` branch, which the Azure DevOps repo does not have, so it never runs.
+- Noise rules: the Azure DevOps publish of 2026-12-18 removed their support from the comparison and the drift report, so
+  `noise\noise-rules.json` in that repo is currently not applied anywhere. Tenant changes no longer passes it on (that made every run fail).

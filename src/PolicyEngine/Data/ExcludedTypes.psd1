@@ -43,6 +43,7 @@
         AADAuthenticationRequirement      = 'Out of scope (users): per-user MFA requirement of one user.'
         SPOPropertyBag                    = 'Internal values of one site: one record per name and value pair, hundreds per tenant, mostly written by SharePoint itself (versions, timestamps, ids), not tenant policy.'
         SPOUserProfileProperty            = 'Out of scope (users): profile properties of one user.'
+        TeamsAIPolicy                     = 'Never exported (broken): its export fails inside Microsoft365DSC and the Teams types after it are then skipped.'
         SCDLPSensitiveInformationType     = 'Never exported (built-in): the definitions Microsoft ships, read-only. Custom types are in SCDLPSensitiveInformationTypeRulePackage.'
         SCComplianceCase                  = 'Never exported (investigations): a record of one investigation, not tenant policy.'
         SCComplianceSearch                = 'Never exported (investigations): a record of one investigation, not tenant policy.'

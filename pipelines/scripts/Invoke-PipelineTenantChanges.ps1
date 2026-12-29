@@ -55,9 +55,6 @@ $arguments = @{
     OutputPath = $OutputPath; PreviousRun = $PreviousRun; LatestRun = $LatestRun; PreviousName = $PreviousName; LatestName = $LatestName
     CompleteWorkload = $completeWorkloads
 }
-# The repo's noise rules apply here too: what they hide in a comparison of two tenants is not a change in one tenant either.
-$noiseFile = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'noise\noise-rules.json'
-if (Test-Path -LiteralPath $noiseFile) { $arguments += @{ NoiseRulePath = $noiseFile } }
 & $ToolPath @arguments
 
 # The run states what it compared ('>' is not allowed in a run name).

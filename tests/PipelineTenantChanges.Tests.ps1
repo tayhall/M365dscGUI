@@ -6,6 +6,7 @@ BeforeAll {
     # A stand-in for tools\Invoke-PETenantChanges.ps1 that records which parameters it was given,.
     $script:StubTool = Join-Path $script:Temp 'stub-tool.ps1'
     Set-Content $script:StubTool -Value @'
+[CmdletBinding()]
 param ([string]$Tenant, [string]$PreviousExportPath, [string]$LatestExportPath, [string]$TargetTenantDomain, [string]$OutputPath,
     [string]$PreviousRun, [string]$LatestRun, [string]$PreviousName, [string]$LatestName, [string[]]$CompleteWorkload,
     [string]$ApplicationId, [string]$CertificateThumbprint, [string]$OrganizationName)
@@ -65,6 +66,21 @@ Describe 'pipelines\scripts\Invoke-PipelineTenantChanges.ps1' {
         @($r.Messages | Where-Object { $_ -match 'build\.updatebuildnumber' }).Count | Should -Be 1
         ($r.Messages | Where-Object { $_ -match 'build\.updatebuildnumber' }) | Should -Be '##vso[build.updatebuildnumber]Dev Full changes v8 to v9'
         ($r.Messages -join "`n") | Should -Match 'Changes: 2 open \(TargetOnly=2\)'
+    }
+
+    # The comparison tool takes no noise rules: passing the repo's file on made every run fail.
+    It 'does not hand a noise rules file to the tool, even when the repo has one' {
+        $tree = Join-Path $script:Temp 'tree'
+        $scripts = (New-Item -ItemType Directory -Force -Path (Join-Path $tree 'pipelines\scripts')).FullName
+        New-Item -ItemType Directory -Force -Path (Join-Path $tree 'noise'), (Join-Path $tree 'src\PolicyEngine\Data') | Out-Null
+        Set-Content (Join-Path $tree 'noise\noise-rules.json') '{ "Format": 1, "Rules": [] }'
+        foreach ($name in 'Invoke-PipelineTenantChanges', 'Resolve-WorkloadChoice', 'Get-PipelineConfig') { Copy-Item (Join-Path $PSScriptRoot "..\pipelines\scripts\$name.ps1") $scripts }
+        Copy-Item (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\Workloads.psd1') (Join-Path $tree 'src\PolicyEngine\Data')
+        $out = Join-Path $script:Temp 'noise-out'
+        & (Join-Path $scripts 'Invoke-PipelineTenantChanges.ps1') -Tenant Dev -PreviousExportPath 'prev' -LatestExportPath 'latest' -OutputPath $out `
+            -PreviousRun '101' -LatestRun '102' -PreviousName 'v8' -LatestName 'v9' -ConfigPath (New-Config $script:DevConfig $script:PreProdConfig) `
+            -ToolPath $script:StubTool 6>&1 3>&1 | Out-Null
+        (Get-Content (Join-Path $out 'args.json') -Raw) | Should -Not -Match 'NoiseRulePath'
     }
 
     It 'compares only the chosen workload and names it in the run' {

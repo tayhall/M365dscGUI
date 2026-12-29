@@ -56,10 +56,6 @@ param
 
     [string[]]$CompleteWorkload = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\Workloads.psd1')).Workloads | Where-Object { $_.Default } | ForEach-Object { $_.Prefix }),
 
-    # Noise rules file (noise\noise-rules.json): what a rule matches is not a change. The rules' tenant name is the tenant's own (dev, preprod),
-    # as both sides of the comparison are that tenant.
-    [string]$NoiseRulePath,
-
     # The tenant's Writer app: when all three are given the revert configuration is compiled to MOF.
     [string]$ApplicationId,
     [string]$CertificateThumbprint,
@@ -94,7 +90,6 @@ New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
 $compare = Join-Path $PSScriptRoot 'Invoke-PEPipelineCompare.ps1'
 $compile = [bool]($ApplicationId -and $CertificateThumbprint -and $OrganizationName)
 $slug = $Tenant.ToLowerInvariant()
-$noise = if ($NoiseRulePath) { @{ NoiseRulePath = $NoiseRulePath; SourceTenant = $slug; TargetTenant = $slug } } else { @{} }
 
 # Revert: the previous export is what the tenant should be, the latest is what it is.
 $revertPath = Join-Path $OutputPath 'Revert'
@@ -102,7 +97,6 @@ $revertArguments = @{
     SourceExportPath = $PreviousExportPath; TargetExportPath = $LatestExportPath; TargetTenantDomain = $TargetTenantDomain
     OutputPath = $revertPath; CompleteWorkload = $CompleteWorkload
 }
-$revertArguments += $noise
 if ($compile) { $revertArguments += @{ Compile = $true; ApplicationId = $ApplicationId; CertificateThumbprint = $CertificateThumbprint; OrganizationName = $OrganizationName } }
 & $compare @revertArguments | Out-Null
 $revert = Get-Content -LiteralPath (Join-Path $revertPath 'summary.json') -Raw | ConvertFrom-Json
@@ -110,7 +104,7 @@ $revert = Get-Content -LiteralPath (Join-Path $revertPath 'summary.json') -Raw |
 # Promote: the latest export is what a tenant should be, the previous is what it was. Never compiled here.
 $promotePath = Join-Path $OutputPath 'work-promote'
 & $compare -SourceExportPath $LatestExportPath -TargetExportPath $PreviousExportPath -TargetTenantDomain $TargetTenantDomain `
-    -OutputPath $promotePath -CompleteWorkload $CompleteWorkload @noise | Out-Null
+    -OutputPath $promotePath -CompleteWorkload $CompleteWorkload | Out-Null
 $promote = Get-Content -LiteralPath (Join-Path $promotePath 'summary.json') -Raw | ConvertFrom-Json
 
 # What changed is not the same as what could not be compared. A component an export could not read (a 403, an incomplete log) and an item left
@@ -142,13 +136,12 @@ Remove-Item -LiteralPath $promotePath -Recurse -Force
 # The report of the previous-to-latest comparison. An extra: if it cannot be built, everything above is still good. Its tenant slug is
 # '<tenant>-changes', so an approved list made from it is refused by the approved apply (which expects 'dev').
 $reportWork = Join-Path $OutputPath 'work-report'
-$reportNoise = if ($NoiseRulePath) { @{ NoiseRulePath = $NoiseRulePath; SourceTenant = $slug; RuleTenant = $slug } } else { @{} }
 try
 {
     & (Join-Path $PSScriptRoot 'New-PEDriftReport.ps1') -SourceExportPath $PreviousExportPath -TargetExportPath $LatestExportPath `
         -TargetTenantDomain $TargetTenantDomain -OutputPath $reportWork -SourceRun $PreviousRun -TargetRun $LatestRun `
         -Tenant ($Tenant.ToLowerInvariant() + '-changes') -SourceLabel "$Tenant $PreviousName" -TargetLabel "$Tenant $LatestName" `
-        -CompleteWorkload $CompleteWorkload @reportNoise | Out-Null
+        -CompleteWorkload $CompleteWorkload | Out-Null
     Copy-Item -LiteralPath (Join-Path $reportWork 'drift-report.html') -Destination (Join-Path $OutputPath 'Report.html')
 }
 catch

@@ -204,8 +204,8 @@ Describe 'Remove-PESkippedComponent' {
 
     It 'never exports built-in definitions or investigation records, and users only when asked' {
         Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
-        $all = 'SCDLPSensitiveInformationType', 'SCDLPSensitiveInformationTypeRulePackage', 'SCComplianceCase', 'SCComplianceSearch', 'SCComplianceSearchAction', 'SCCaseHoldPolicy', 'SCCaseHoldRule', 'SCAuditConfigurationPolicy', 'AADUser'
+        $all = 'SCDLPSensitiveInformationType', 'SCDLPSensitiveInformationTypeRulePackage', 'SCComplianceCase', 'SCComplianceSearch', 'SCComplianceSearchAction', 'SCCaseHoldPolicy', 'SCCaseHoldRule', 'SCAuditConfigurationPolicy', 'TeamsAIPolicy', 'TeamsMeetingPolicy', 'AADUser'
         $kept = @(& (Get-Module PolicyEngine) { Remove-PESkippedComponent -Component $args[0] -IncludeUserData } $all)
-        $kept | Should -Be @('SCDLPSensitiveInformationTypeRulePackage', 'SCAuditConfigurationPolicy', 'AADUser')
+        $kept | Should -Be @('SCDLPSensitiveInformationTypeRulePackage', 'SCAuditConfigurationPolicy', 'TeamsMeetingPolicy', 'AADUser')
     }
 }

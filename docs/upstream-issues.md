@@ -20,3 +20,9 @@ Pinned module: Microsoft365DSC 2.26.1015.1. Filed means a public issue exists; c
 8. **`EXOGroupSettings` looks a group up by a display name that two groups share** and returns the other group.
 9. **`Test-DscConfiguration -ReferenceConfiguration` is documented as returning True/False only**; here it returns per-resource lists (useful, but undocumented behaviour that the engine relies on for test-only runs).
 10. **One export process cannot read every workload**: `Export-M365DSCConfiguration` runs components alphabetically in one process. An `AAD*`/`Intune*` (Graph) component before an `SC*` component makes the first SC connect fail ("Object reference not set to an instance of an object", `ExoPowershellSnapin.NewEXOModule.ProcessRecord()`); an `SC*` component before a `Teams*` one makes Teams fail ("the module could not be loaded"). Each works alone. Minimal repro: `-Components AADAccessReviewPolicy,SCRoleGroup` (fails), `-Components SCRoleGroup` (works). Possibly the same cause as #7563.
+
+## TeamsAIPolicy stops the rest of Teams (2026-12-29, Microsoft365DSC 2.26.1104.1)
+
+Exporting `TeamsAIPolicy` fails with "Object reference not set to an instance of an object" (seen on Dev and PreProd). Every later Teams
+component then skips with "Connection to MicrosoftTeams failed earlier in this session", and the run still ends green. It is left out of exports
+(`Data\ExcludedTypes.psd1`); remove that entry to try again after a module update.

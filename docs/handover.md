@@ -219,8 +219,8 @@ Not tested: applying DLP, labels or label policies, and creating or removing any
 `SPO` and `OD` are workloads of their own, outside Full. `New-PETenantApps.ps1` adds the permissions from DSC's list
 (`Sites.FullControl.All` for both apps, the Reader included). On Dev the exports read (runs 112, 113) and one OneDrive setting was
 applied from the Blueprint (run 114). Open: `SPOApp` (null-value error inside DSC) and `SPOHubSite` (unauthorized) do not read;
-`SPOPropertyBag` gives hundreds of internal entries; no SharePoint (`SPO*`) item has been applied; PreProd apps have no SharePoint
-permissions yet. The setup script reports already granted permissions and roles as failures (Bad Request) and retries them.
+`SPOPropertyBag` (hundreds of internal entries) is excluded from comparisons; no SharePoint (`SPO*`) item has been applied. PreProd apps
+have the permissions too and both exports read there (runs 115, 116). The setup script reports already granted permissions and roles as failures (Bad Request) and retries them.
 
 ## HTML drift report (2026-11-03)
 

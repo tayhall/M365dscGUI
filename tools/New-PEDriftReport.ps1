@@ -60,7 +60,7 @@ param
     [string]$ReadOnlyReason = '',
 
     # Workload prefixes (Data\Workloads.psd1) whose Dev export is complete, so an empty type there is really empty.
-    [string[]]$CompleteWorkload = @('AAD', 'Intune', 'EXO', 'Teams')
+    [string[]]$CompleteWorkload = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\Workloads.psd1')).Workloads | Where-Object { $_.Default } | ForEach-Object { $_.Prefix })
 )
 
 $ErrorActionPreference = 'Stop'

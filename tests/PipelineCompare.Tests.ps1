@@ -102,7 +102,7 @@ Describe 'pipelines\scripts\Invoke-PipelineCompare.ps1 source and target tenant'
     It 'with Full (the default) the complete workloads are still the default list' {
         $rig = New-Rig
         $out = Invoke-Compare $rig
-        (Get-Args $rig 'compare') | Should -Match '-CompleteWorkload AAD,Intune,EXO,Teams'
+        (Get-Args $rig 'compare') | Should -Match '-CompleteWorkload AAD,Intune,EXO,Teams,SC,SPO,OD'
         (Get-Content (Join-Path $out 'summary.json') -Raw | ConvertFrom-Json).Workload | Should -Be 'Full'
     }
 

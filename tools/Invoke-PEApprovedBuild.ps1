@@ -53,7 +53,7 @@ param
     [ValidatePattern('\A[a-z0-9][a-z0-9-]{0,39}\z')]
     [string]$ExpectedSourceTenant = '',
 
-    [string[]]$CompleteWorkload = @('AAD', 'Intune', 'EXO', 'Teams'),
+    [string[]]$CompleteWorkload = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\Workloads.psd1')).Workloads | Where-Object { $_.Default } | ForEach-Object { $_.Prefix }),
 
     # Compile with Microsoft365DSC; needs the target tenant's Writer app (as tools\Invoke-PEPipelineCompare.ps1).
     [string]$ApplicationId,

@@ -24,7 +24,7 @@ param
     # Workloads whose exports are complete, comma separated, for example AAD,Intune,EXO,Teams.
     # Not given: what -Workload means (Full: every default workload of Data\Workloads.psd1; one workload: just that one).
     [ValidatePattern('\A[A-Za-z0-9,]*\z')]
-    [string]$CompleteWorkloads = 'AAD,Intune,EXO,Teams',
+    [string]$CompleteWorkloads = '',
 
     # Names of the two export runs this comparison used, recorded in summary.json so Apply can show them.
     [Alias('SourceRun')]

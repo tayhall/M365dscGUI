@@ -50,9 +50,9 @@ Describe 'Invoke-PipelineExport.ps1 workload picker' {
 
     It 'exports every default workload for Full, and for no picker at all' {
         $env:PE_WORKLOAD = 'Full'
-        (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'EXPORT:AAD,Intune,EXO,Teams'
+        (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'EXPORT:AAD,Intune,EXO,Teams,SC,SPO,OD'
         Remove-Item Env:PE_WORKLOAD
-        (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'EXPORT:AAD,Intune,EXO,Teams'
+        (@(& $exportScript -Environment Dev -OutputPath (Join-Path $TestDrive 'out'))) | Should -Contain 'EXPORT:AAD,Intune,EXO,Teams,SC,SPO,OD'
     }
 
     It 'stops before it connects to the tenant when the picker is not a workload' {
@@ -103,7 +103,7 @@ Set-Content (Join-Path $OutputPath 'complete.txt') ('[' + $CompleteWorkload + ']
 
     It 'Full (and no picker at all) treats every default workload as complete' {
         & $compareScript -SourceExportPath a -TargetExportPath b -OutputPath $outDir 3>$null 6>$null
-        Get-Content (Join-Path $outDir 'complete.txt') -Raw | Should -Match '\A\[AAD,Intune,EXO,Teams\]'
+        Get-Content (Join-Path $outDir 'complete.txt') -Raw | Should -Match '\A\[AAD,Intune,EXO,Teams,SC,SPO,OD\]'
     }
 
     It 'one workload from the picker is the only complete one' {
@@ -118,7 +118,7 @@ Set-Content (Join-Path $OutputPath 'complete.txt') ('[' + $CompleteWorkload + ']
     It 'ignores leftover PE_WL_ variables: the picker alone decides' {
         $env:PE_WL_AAD = 'False'
         & $compareScript -SourceExportPath a -TargetExportPath b -OutputPath $outDir 3>$null 6>$null
-        Get-Content (Join-Path $outDir 'complete.txt') -Raw | Should -Match '\A\[AAD,Intune,EXO,Teams\]'
+        Get-Content (Join-Path $outDir 'complete.txt') -Raw | Should -Match '\A\[AAD,Intune,EXO,Teams,SC,SPO,OD\]'
     }
 
     It 'lets a typed -CompleteWorkloads win over the picker' {

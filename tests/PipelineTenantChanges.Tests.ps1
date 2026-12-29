@@ -71,7 +71,7 @@ Describe 'pipelines\scripts\Invoke-PipelineTenantChanges.ps1' {
         $r = Invoke-Script -Workload AAD
         $r.Args.CompleteWorkload | Should -Be 'AAD'
         ($r.Messages | Where-Object { $_ -match 'build\.updatebuildnumber' }) | Should -Be '##vso[build.updatebuildnumber]Dev AAD changes v8 to v9'
-        (Invoke-Script -Workload Full).Args.CompleteWorkload | Should -Be 'AAD,Intune,EXO,Teams'
+        (Invoke-Script -Workload Full).Args.CompleteWorkload | Should -Be 'AAD,Intune,EXO,Teams,SC,SPO,OD'
     }
 
     It 'does not raise a warning line when nothing changed' {

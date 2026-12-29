@@ -60,7 +60,7 @@ param
     [string]$ConfigurationFolder = '',
     # Workloads (DSC name prefix, as in Data\Workloads.psd1) whose export in the TARGET is complete: an object type with no records
     # there is then really empty, so what the source has of it is Missing. Without it such a type is NotChecked and nothing is created.
-    [string[]]$CompleteWorkload = @('AAD', 'Intune', 'EXO', 'Teams'),
+    [string[]]$CompleteWorkload = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\Workloads.psd1')).Workloads | Where-Object { $_.Default } | ForEach-Object { $_.Prefix }),
 
     # Compile the configurations to MOF files with Microsoft365DSC (needs the pinned module installed).
     [switch]$Compile,

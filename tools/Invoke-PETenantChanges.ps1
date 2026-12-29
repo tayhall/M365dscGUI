@@ -54,7 +54,7 @@ param
     [ValidatePattern('\A[\w .()-]{1,40}\z')]
     [string]$LatestName,
 
-    [string[]]$CompleteWorkload = @('AAD', 'Intune', 'EXO', 'Teams'),
+    [string[]]$CompleteWorkload = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot '..\src\PolicyEngine\Data\Workloads.psd1')).Workloads | Where-Object { $_.Default } | ForEach-Object { $_.Prefix }),
 
     # Noise rules file (noise\noise-rules.json): what a rule matches is not a change. The rules' tenant name is the tenant's own (dev, preprod),
     # as both sides of the comparison are that tenant.

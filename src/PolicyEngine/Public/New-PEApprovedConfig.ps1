@@ -49,7 +49,7 @@ function New-PEApprovedConfig
         [string]$DataRoot,
 
         # Workload prefixes whose Dev export is complete (an empty type there is really empty, so what PreProd has of it is Missing).
-        [string[]]$CompleteWorkload = @('AAD', 'Intune', 'EXO', 'Teams')
+        [string[]]$CompleteWorkload = @(Get-PEWorkloadDefinition | Where-Object { $_.Default } | ForEach-Object { $_.Prefix })
     )
 
     $decisions = @(foreach ($item in @($List.Items))

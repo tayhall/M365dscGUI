@@ -41,6 +41,7 @@
         EXOAuthenticationPolicyAssignment = 'Out of scope (users): assignment of an authentication policy to one user (the policies themselves, EXOAuthenticationPolicy, are compared).'
         AADUser                           = 'Out of scope (users): one user account.'
         AADAuthenticationRequirement      = 'Out of scope (users): per-user MFA requirement of one user.'
+        SPOPropertyBag                    = 'Internal values of one site: one record per name and value pair, hundreds per tenant, mostly written by SharePoint itself (versions, timestamps, ids), not tenant policy.'
         TeamsUser                         = 'Out of scope (users): membership of one user in one team.'
         TeamsUserCallingSettings          = 'Out of scope (users): calling settings (forwarding, delegation) of one user.'
         TeamsOnlineVoicemailUserSettings  = 'Out of scope (users): voicemail settings of one user.'

@@ -458,6 +458,17 @@ Describe 'ExcludedTypes data file' {
         }
     }
 
+    It 'excludes the site property bags and no SharePoint settings type' {
+        InModuleScope PolicyEngine {
+            $map = Get-PEExcludedTypeMap
+            $map.ContainsKey('SPOPropertyBag') | Should -BeTrue
+            foreach ($type in 'SPOTenantSettings', 'SPOSharingSettings', 'SPOAccessControlSettings', 'ODSettings')
+            {
+                $map.ContainsKey($type) | Should -BeFalse -Because $type
+            }
+        }
+    }
+
     It 'adds the user-list property ignores' {
         InModuleScope PolicyEngine {
             $byType = (Get-PEIgnoredProperties).ByType

@@ -83,11 +83,11 @@ Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') 
 # Data\Workloads.psd1 (Security and Compliance) cannot share it with the others: after an Entra or Intune component their
 # connection fails, and before a Teams component Teams fails to load. Those components are exported by a second process of
 # this tool (below) and merged into this export. When only such components are asked for, nothing is split.
-if ($fromWorkloads -and -not $IncludeUserData)
+if ($fromWorkloads)
 {
     $all = $Components.Count
-    $Components = @(& (Get-Module PolicyEngine) { param ($c) Remove-PEUserDataComponent -Component $c } $Components)
-    "Left out $($all - $Components.Count) user and mailbox component(s)."
+    $Components = @(& (Get-Module PolicyEngine) { param ($c, $u) Remove-PESkippedComponent -Component $c -IncludeUserData:$u } $Components $IncludeUserData)
+    "Left out $($all - $Components.Count) component(s) that are not exported (see Data\ExcludedTypes.psd1)."
 }
 "Exporting $($Components.Count) components as $Role"
 # Components one export process cannot read together are split off (see above).

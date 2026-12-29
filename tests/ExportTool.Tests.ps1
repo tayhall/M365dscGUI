@@ -195,10 +195,17 @@ Describe 'Test-PEExportPartFailed' {
     }
 }
 
-Describe 'Remove-PEUserDataComponent' {
+Describe 'Remove-PESkippedComponent' {
     It 'drops the per-user and per-mailbox types and keeps tenant settings, in order' {
         Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
-        $kept = @(& (Get-Module PolicyEngine) { Remove-PEUserDataComponent -Component 'AADUser', 'AADGroup', 'EXOMailboxSettings', 'EXOManagementRoleEntry', 'TeamsUser', 'SPOUserProfileProperty', 'SPOPropertyBag', 'EXOMailboxPlan' })
+        $kept = @(& (Get-Module PolicyEngine) { Remove-PESkippedComponent -Component 'AADUser', 'AADGroup', 'EXOMailboxSettings', 'EXOManagementRoleEntry', 'TeamsUser', 'SPOUserProfileProperty', 'SPOPropertyBag', 'EXOMailboxPlan' })
         $kept | Should -Be @('AADGroup', 'EXOManagementRoleEntry', 'SPOPropertyBag', 'EXOMailboxPlan')
+    }
+
+    It 'never exports built-in definitions or investigation records, and users only when asked' {
+        Import-Module (Join-Path $PSScriptRoot '..\src\PolicyEngine\PolicyEngine.psd1') -Force -WarningAction SilentlyContinue
+        $all = 'SCDLPSensitiveInformationType', 'SCDLPSensitiveInformationTypeRulePackage', 'SCComplianceCase', 'SCComplianceSearch', 'SCComplianceSearchAction', 'SCCaseHoldPolicy', 'SCCaseHoldRule', 'SCAuditConfigurationPolicy', 'AADUser'
+        $kept = @(& (Get-Module PolicyEngine) { Remove-PESkippedComponent -Component $args[0] -IncludeUserData } $all)
+        $kept | Should -Be @('SCDLPSensitiveInformationTypeRulePackage', 'SCAuditConfigurationPolicy', 'AADUser')
     }
 }

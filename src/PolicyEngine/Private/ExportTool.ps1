@@ -2,16 +2,19 @@
 # The wait below calls it about twice a second, so a long export can be stopped.
 $script:PEJobCancelCheck = $null
 
-function Remove-PEUserDataComponent
+function Remove-PESkippedComponent
 {
-    # The components without the ones that are one user's or one mailbox's data: the types Data\ExcludedTypes.psd1 leaves out
-    # as 'Out of scope (users...' or '(mailboxes...'. They are never compared, so an export skips them unless asked for them.
+    # The components an export of whole workloads leaves out, from Data\ExcludedTypes.psd1 (none of them is ever compared):
+    # 'Never exported (...' always, and one user's or one mailbox's data ('Out of scope (...') unless -IncludeUserData.
     [CmdletBinding()]
     [OutputType([string[]])]
-    param ([string[]]$Component)
+    param ([string[]]$Component, [switch]$IncludeUserData)
 
     $excluded = Get-PEExcludedTypeMap
-    return [string[]]@($Component | Where-Object { $_ -and -not ($excluded.ContainsKey($_) -and $excluded[$_].Reason -like 'Out of scope (*') })
+    return [string[]]@($Component | Where-Object {
+            $reason = if ($_ -and $excluded.ContainsKey($_)) { $excluded[$_].Reason } else { '' }
+            $_ -and $reason -notlike 'Never exported (*' -and ($IncludeUserData -or $reason -notlike 'Out of scope (*')
+        })
 }
 
 function Split-PEExportComponent

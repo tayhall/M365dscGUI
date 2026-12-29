@@ -214,6 +214,14 @@ nothing. Exchange Administrator was enough; `New-PETenantApps.ps1` now gives the
 Not tested: applying DLP, labels or label policies, and creating or removing any Security and Compliance item. Retention rules
 (`SCRetentionComplianceRule`) could not be read on Dev in run 109.
 
+### SharePoint and OneDrive (2026-12-29)
+
+`SPO` and `OD` are workloads of their own, outside Full. `New-PETenantApps.ps1` adds the permissions from DSC's list
+(`Sites.FullControl.All` for both apps, the Reader included). On Dev the exports read (runs 112, 113) and one OneDrive setting was
+applied from the Blueprint (run 114). Open: `SPOApp` (null-value error inside DSC) and `SPOHubSite` (unauthorized) do not read;
+`SPOPropertyBag` gives hundreds of internal entries; no SharePoint (`SPO*`) item has been applied; PreProd apps have no SharePoint
+permissions yet. The setup script reports already granted permissions and roles as failures (Bad Request) and retries them.
+
 ## HTML drift report (2026-11-03)
 
 What it is: `drift-report.html`, built by the Compare pipeline (`tools\New-PEDriftReport.ps1`, called from `pipelines\scripts\Invoke-PipelineCompare.ps1`

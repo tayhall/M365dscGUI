@@ -92,10 +92,9 @@ function Merge-PEExportPart
 
 function Test-PEExportPartFailed
 {
-    # Whether the export in a folder reports failed components ("Failed exports: {N}" with N above 0 in its export.log).
-    # Microsoft365DSC exits 0 either way, and after one failed connect it skips every later resource of that workload
-    # ("failed earlier in this session"), so one timeout in the Security and Compliance process loses the rest of it.
-    # A missing log or summary counts as failed: the export did not finish.
+    # Whether the export in a folder is worth running again: it did not finish (no log or summary line), or a failed connect made
+    # Microsoft365DSC skip every later resource of the workload ("failed earlier in this session"; one timeout loses the rest).
+    # Other failed types are not a reason: those the app has no role for fail every time.
     [CmdletBinding()]
     [OutputType([bool])]
     param
@@ -106,8 +105,8 @@ function Test-PEExportPartFailed
 
     $log = Join-Path $PartPath 'export.log'
     if (-not (Test-Path -LiteralPath $log -PathType Leaf)) { return $true }
-    $match = [regex]::Match((Get-Content -LiteralPath $log -Raw), 'Failed exports: \{(?<n>\d+)\}')
-    return (-not $match.Success) -or ([int]$match.Groups['n'].Value -gt 0)
+    $match = [regex]::Match((Get-Content -LiteralPath $log -Raw), 'Failed exports: \{\d+\}')
+    return (-not $match.Success) -or ((Get-Content -LiteralPath $log -Raw) -like '*failed earlier in this session*')
 }
 
 function Remove-PEExportPart

@@ -177,9 +177,15 @@ Describe 'Test-PEExportPartFailed' {
         & (Get-Module PolicyEngine) { Test-PEExportPartFailed -PartPath $args[0] } $script:PartDir | Should -BeFalse
     }
 
-    It 'is true when the log reports failed exports' {
-        Set-Content -LiteralPath (Join-Path $script:PartDir 'export.log') -Value @('Successful exports: {7}', 'Failed exports: {11}')
+    It 'is true when a dropped connection made Microsoft365DSC skip the rest' {
+        Set-Content -LiteralPath (Join-Path $script:PartDir 'export.log') -Value @('An error occurred while exporting resource {SCLabelPolicy}: Connection to SecurityComplianceCenter failed earlier in this session: A task was canceled. Skipping.', 'Successful exports: {7}', 'Failed exports: {11}')
         & (Get-Module PolicyEngine) { Test-PEExportPartFailed -PartPath $args[0] } $script:PartDir | Should -BeTrue
+    }
+
+    # Types the app has no role for fail every time; running the whole part again only doubles the time.
+    It 'is false when types failed for another reason' {
+        Set-Content -LiteralPath (Join-Path $script:PartDir 'export.log') -Value @('An error occurred while exporting resource {SCComplianceCase}: The term ''Get-ComplianceCase'' is not recognized', 'Successful exports: {30}', 'Failed exports: {10}')
+        & (Get-Module PolicyEngine) { Test-PEExportPartFailed -PartPath $args[0] } $script:PartDir | Should -BeFalse
     }
 
     It 'is true when there is no log or no summary line (the export did not finish)' {

@@ -122,12 +122,12 @@ if ($partComponents.Count -gt 0)
     $partArguments = @('-NoProfile', '-File', $PSCommandPath, '-Role', $Role, '-Components', ($partComponents -join ','), '-OutputPath', $partPath, '-FileName', $FileName, '-ModuleVersion', $ModuleVersion, '-Tenant', $Tenant)
     if ($FiltersPath) { $partArguments += @('-FiltersPath', $FiltersPath) }
     # One failed connect (for example "A task was canceled") makes Microsoft365DSC skip the rest of the workload, so a part
-    # that reports failed components is exported once more from scratch; the second result is merged, failed or not.
+    # that lost its connection is exported once more from scratch; the second result is merged, failed or not.
     foreach ($attempt in 1, 2)
     {
         if ($attempt -eq 2)
         {
-            "The export of $($partComponents -join ', ') reported failed components; trying once more."
+            "The export of $($partComponents -join ', ') lost its connection; trying once more."
             $null = & (Get-Module PolicyEngine) { param ($path) Remove-PEExportPart -PartPath $path } $partPath
         }
         & (Get-Process -Id $PID).Path @partArguments | Out-Host
